@@ -104,7 +104,7 @@ node <skill-dir>/cdp.ts type <tab> '<text>' [--into=<css | text=...>]  # trusted
 ## Setup (once, by the user)
 
 - **Bridge:** `chrome://extensions` -> Developer mode -> **Load unpacked** -> `<skill-dir>/extension`. Id must be `ahpnamikcofnoeieghfbngknbcojihol`. Later updates: self-reload (see playbook) - the control tab keeps working; reload it only if `control-tab.js` changed. Only a bridge older than 0.3.1 (self-reload refused) needs the user's ↻ once.
-- **cdp.ts:** "No DevToolsActivePort"/cannot connect -> user opens `chrome://inspect/#remote-debugging` and allows remote debugging (Chrome 144+), then clicks **Allow** when Chrome asks. `CHROME_USER_DATA` overrides the profile dir.
+- **cdp.ts:** "No DevToolsActivePort"/cannot connect -> user opens `chrome://inspect/#remote-debugging` and allows remote debugging (Chrome 144+), then clicks **Allow** when Chrome asks. Chrome asks on every new connection, so all calls share one background connection (`cdp.ts serve`, started on demand, waits up to 5 min for the Allow, ends after 30 min idle or when Chrome closes): **one Allow per Chrome run**. Never start several `cdp.ts` calls in parallel before it is up; `cdp.ts stop` ends it. `CHROME_USER_DATA` overrides the profile dir.
 
 ## Hidden mode (user doesn't want to watch)
 

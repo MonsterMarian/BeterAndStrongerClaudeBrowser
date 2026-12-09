@@ -1,6 +1,6 @@
 # AgentMEMORY
 
-Aktualizováno: 2026-12-09 14:40
+Aktualizováno: 2026-12-09 14:52
 
 ## Cíl repa
 Claude Code plugin `never-give-up`: když Claude nemá přístup/nástroj, má si ho naprogramovat a použít, ne to vzdát.
@@ -28,6 +28,7 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Neověřeno: `claude plugin marketplace add ./relativní-cesta` z README (testováno jen s absolutní cestou).
 
 ## Rozhodnutí a poznámky
+- Past: Chrome (remote debugging přes chrome://inspect) chce Allow u KAŽDÉHO nového CDP spojení → `cdp.ts` jede přes jedno sdílené spojení na pozadí (`serve`, soubor v %TEMP%/browser-hands-cdp-<hash profilu>.json + token, zámek .lock). Uživatel klikal Allow 5× kvůli spojení na každé volání.
 - TS, ne Rust: rozšíření musí být JS, CLI je lepidlo kolem JSON/WebSocketu; Rust = kompilace + binárka na platformu bez přínosu.
 - Název `never-give-up` (ne `stronger-claude`): validátor varuje, že „claude“ v názvu vypadá jako plugin Anthropicu.
 - Hook příkaz `node -e "import(pathToFileURL(join(CLAUDE_PLUGIN_ROOT,...)))"` – funguje v cmd i Git Bash s Windows cestou (vzor z pluginu ponytail).
@@ -46,3 +47,4 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - 2026-12-09 14:25 — Stop hook falešně zablokoval citaci „nemám přístup“ → detekce vzdání ignoruje citace a kód, test přidán.
 - 2026-12-09 14:33 — test pluginu na API klíčích: Claude in Chrome nepřipojený → cdp.ts open/shot/type (práce bez Claude in Chrome), tools/save-secret.ts (klíč ze stránky rovnou do configu, maskovaně).
 - 2026-12-09 14:40 — peer: pracuj skrytě → `cdp.ts hidden/show/hide` (okno mimo obrazovku), shot už nefokusuje kartu, e2e test.
+- 2026-12-09 14:52 — uživatel klikal Allow 5×, testovací session zastavena → cdp.ts sdílí jedno spojení přes proces na pozadí (serve/stop), e2e OK.

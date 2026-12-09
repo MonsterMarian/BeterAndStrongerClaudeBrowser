@@ -22,10 +22,14 @@
 //   node cdp.ts hidden <url> [--new]                open/navigate the hidden tab: own off-screen window, user's profile + sign-ins
 //   node cdp.ts show <tab> | hide <tab>             move the window of a tab on / off screen (e.g. for the user to type a 2FA code)
 //   node cdp.ts type <tab> '<text>' [--into=<css | text=...>]   type text (trusted) into the focused element, or click --into first
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+//   node cdp.ts serve | stop                        the background connection every call reuses (started on demand) / end it
+import { readFileSync, writeFileSync, existsSync, rmSync, openSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { randomBytes, createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { join, resolve as resolvePath } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const BRIDGE = 'ahpnamikcofnoeieghfbngknbcojihol';
 const TIMEOUT = Number(process.env.HANDS_TIMEOUT || 30) * 1000;
@@ -46,7 +50,125 @@ export type Conn = {
 export type Target = { targetId: string; type: string; url: string; title: string };
 type Pending = { ok: (v: Json) => void; fail: (e: Error) => void; method: string; timer: NodeJS.Timeout };
 
+// Chrome asks the user to Allow every new remote-debugging connection, so one background process (`serve`) keeps a single
+// connection and every call (CLI and self-made tools via connect()) goes through it: one Allow per Chrome run, not per call.
+// one background process per Chrome profile (the e2e test runs its own profile next to the user's)
+const daemonFile = (userData: string, ext = 'json') => join(tmpdir(), `browser-hands-cdp-${createHash('sha1').update(userData).digest('hex').slice(0, 10)}.${ext}`);
+type Daemon = { port: number; token: string; pid: number; userData: string };
+
 export async function connect(userData: string = USER_DATA): Promise<Conn> {
+  if (process.env.HANDS_DIRECT) return connectDirect(userData);
+  const c = await daemonConn(userData);
+  if (c) return c;
+  await startDaemon(userData);
+  const d = await daemonConn(userData);
+  if (!d) throw new Error('background connection started but does not answer - run: node cdp.ts stop, then try again');
+  return d;
+}
+
+// Client side of `serve`: CDP calls as HTTP POSTs, events by long-polling, so connect() users see no difference.
+async function daemonConn(userData: string): Promise<Conn | null> {
+  let d: Daemon;
+  const file = daemonFile(userData);
+  try { d = JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+  const base = `http://127.0.0.1:${d.port}`, headers = { 'x-token': d.token, 'content-type': 'application/json' };
+  const ask = async (path: string, init: RequestInit = {}) => (await fetch(base + path, { headers, ...init })).json() as Promise<Json>;
+  let seq: number;
+  try { ({ seq } = await ask('/events?after=-1')); } catch { rmSync(file, { force: true }); return null; } // stale file
+  const listeners = new Set<(m: Msg) => void>(), stop = new AbortController();
+  let polling = false;
+  const poll = async () => {
+    polling = true;
+    while (listeners.size && !stop.signal.aborted) {
+      try { const r = await ask(`/events?after=${seq}&wait=20`, { signal: stop.signal }); seq = r.seq; for (const m of r.events) listeners.forEach((fn) => fn(m)); }
+      catch { if (!stop.signal.aborted) await sleep(200); }
+    }
+    polling = false;
+  };
+  return {
+    send: async (method, params = {}, sessionId) => {
+      const r = await ask('/send', { method: 'POST', body: JSON.stringify({ method, params, sessionId }) });
+      if (r.error) throw new Error(r.error);
+      return r.result;
+    },
+    on: (fn) => { listeners.add(fn); if (!polling) poll(); return () => listeners.delete(fn); },
+    close: () => stop.abort(),
+  };
+}
+
+async function startDaemon(userData: string) {
+  if (!existsSync(join(userData, 'DevToolsActivePort'))) await connectDirect(userData); // throws the "enable remote debugging" hint
+  const file = daemonFile(userData), log = daemonFile(userData, 'log'), lock = daemonFile(userData, 'lock');
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  let pending = 0;
+  try { pending = Number(readFileSync(lock, 'utf8')); } catch { /* no start in progress */ }
+  if (pending && alive(pending)) return waitForDaemon(file, log, () => !alive(pending)); // another call is already waiting for the Allow
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve'], {
+    detached: true, windowsHide: true, stdio: ['ignore', 'ignore', openSync(log, 'w')], env: { ...process.env, CHROME_USER_DATA: userData },
+  });
+  writeFileSync(lock, String(child.pid));
+  let exited = false;
+  child.on('exit', () => { exited = true; });
+  child.unref();
+  console.error('Starting the background Chrome connection - if Chrome asks to Allow remote debugging, the user clicks Allow once.');
+  await waitForDaemon(file, log, () => exited);
+}
+
+// Chrome holds the connection open until the user answers its Allow dialog, so give them time (HANDS_ALLOW_WAIT s, default 300).
+async function waitForDaemon(file: string, log: string, gone: () => boolean) {
+  const until = Date.now() + Number(process.env.HANDS_ALLOW_WAIT || 300) * 1000;
+  while (Date.now() < until && !gone()) { if (existsSync(file)) return; await sleep(200); }
+  if (existsSync(file)) return;
+  let why = '';
+  try { why = readFileSync(log, 'utf8').trim(); } catch { /* no log */ }
+  throw new Error(`background connection failed: ${why || "Chrome's Allow dialog was not answered in time"}`);
+}
+
+// The background process: one connection to Chrome, a token-protected HTTP relay on 127.0.0.1, exits when Chrome closes
+// or after HANDS_IDLE minutes (default 30) without calls.
+export async function serve(userData: string = USER_DATA) {
+  const file = daemonFile(userData);
+  const c = await connectDirect(userData, () => { rmSync(file, { force: true }); process.exit(0); });
+  const buf: { seq: number; m: Msg }[] = [], waiters = new Set<() => void>();
+  let seq = 0, last = Date.now();
+  c.on((m) => { buf.push({ seq: ++seq, m }); if (buf.length > 5000) buf.shift(); waiters.forEach((w) => w()); waiters.clear(); });
+  const token = randomBytes(24).toString('hex');
+  const srv = createServer(async (req, res) => {
+    const reply = (o: object) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+    if (req.headers['x-token'] !== token) { res.writeHead(403).end(); return; }
+    last = Date.now();
+    const url = new URL(req.url || '/', 'http://x');
+    if (url.pathname === '/send') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const { method, params, sessionId } = JSON.parse(body);
+      try { reply({ result: await c.send(method, params, sessionId) }); } catch (e) { reply({ error: (e as Error).message }); }
+    } else if (url.pathname === '/events') {
+      const after = Number(url.searchParams.get('after')), wait = Number(url.searchParams.get('wait') || 0);
+      if (after >= 0 && seq <= after && wait) await new Promise<void>((ok) => { waiters.add(ok); setTimeout(ok, wait * 1000); });
+      const upTo = seq;
+      reply({ seq: upTo, events: after < 0 ? [] : buf.filter((e) => e.seq > after && e.seq <= upTo).map((e) => e.m) });
+    } else { res.writeHead(404).end(); }
+  });
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
+  const { port } = srv.address() as { port: number };
+  writeFileSync(file, JSON.stringify({ port, token, pid: process.pid, userData }), { mode: 0o600 });
+  rmSync(daemonFile(userData, 'lock'), { force: true });
+  const idle = Number(process.env.HANDS_IDLE || 30) * 60_000;
+  setInterval(() => { if (Date.now() - last > idle) { rmSync(file, { force: true }); process.exit(0); } }, 30_000);
+}
+
+export function stopDaemon(userData: string = USER_DATA) {
+  const file = daemonFile(userData);
+  let d: Daemon;
+  try { d = JSON.parse(readFileSync(file, 'utf8')); } catch { return { stopped: false, reason: 'not running' }; }
+  try { process.kill(d.pid); } catch { /* already gone */ }
+  rmSync(file, { force: true });
+  return { stopped: true, pid: d.pid };
+}
+
+// One direct WebSocket to Chrome (each one is an Allow prompt): used by `serve`, by tests on their own profile, or with HANDS_DIRECT=1.
+export async function connectDirect(userData: string = USER_DATA, onClose?: () => void): Promise<Conn> {
   let port: string, path: string;
   try { [port, path] = readFileSync(join(userData, 'DevToolsActivePort'), 'utf8').split('\n'); } catch {
     throw new Error(`No DevToolsActivePort in "${userData}". Ask the user to open chrome://inspect/#remote-debugging and allow remote debugging (or set CHROME_USER_DATA).`);
@@ -56,6 +178,7 @@ export async function connect(userData: string = USER_DATA): Promise<Conn> {
     ws.onopen = () => ok(undefined);
     ws.onerror = () => fail(new Error(`Cannot connect to Chrome on port ${port.trim()} - remote debugging off, Chrome closed, or the Allow dialog was declined.`));
   });
+  if (onClose) ws.onclose = onClose;
   let seq = 0;
   const pending = new Map<number, Pending>(), listeners = new Set<(m: Msg) => void>();
   ws.onmessage = (e) => {
@@ -386,6 +509,8 @@ async function main(argv: string[]) {
     hide: (c) => hide(c, a1),
     type: (c) => type(c, a1, rest.join(' '), { into: str(flags.into) }),
   };
+  if (cmd === 'serve') return serve();
+  if (cmd === 'stop') return console.log(JSON.stringify(stopDaemon()));
   if (!cmds[cmd]) { console.error(`unknown command "${cmd}"\n${usage}`); process.exit(2); }
   const c = await connect();
   try { console.log(JSON.stringify(await cmds[cmd](c), null, 2)); } finally { c.close(); }

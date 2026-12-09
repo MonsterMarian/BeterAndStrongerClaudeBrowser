@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
-import { connect, targets, getStorage, setStorage, logs, evaluate, hands, tabs, evalPage, net, recover, upload, click, uninstall, open, type, shot, hidden, show, hide } from '../skills/browser-hands/cdp.ts';
+import { connect, targets, getStorage, setStorage, logs, evaluate, hands, tabs, evalPage, net, recover, upload, click, uninstall, open, type, shot, hidden, show, hide, stopDaemon } from '../skills/browser-hands/cdp.ts';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
@@ -122,7 +122,13 @@ try {
   // CDP CLI against the websocket: storage, logs, eval inside other extensions
   const { id: noisy } = await cdp('Extensions.loadUnpacked', { path: resolve('tests/fixtures/noisy-ext') });
   while (!existsSync(join(profile, 'DevToolsActivePort'))) await new Promise((r) => setTimeout(r, 100));
+  // connect() goes through one background connection (serve): a second connect() reuses it instead of opening another
   const c = await connect(profile);
+  const c2 = await connect(profile);
+  assert.equal((await tabs(c2)).length, (await tabs(c)).length);
+  c2.close();
+  assert.equal(stopDaemon('no-such-profile').stopped, false);
+  console.log('cdp OK: background connection shared by connect() calls');
   try {
     for (let i = 0; !(await targets(c, noisy)).some((t) => t.type === 'service_worker'); i++) { assert.ok(i < 100, 'noisy SW running'); await new Promise((r) => setTimeout(r, 100)); }
     for (let i = 0; (await getStorage(c, noisy)).count !== 1; i++) { assert.ok(i < 50, 'seeded storage'); await new Promise((r) => setTimeout(r, 100)); }
@@ -247,7 +253,7 @@ try {
     // chrome.runtime.reload(), Load-unpacked ones do - that part is verified live, not here.
     assert.equal((await H('reload', { id: BRIDGE_ID })).result.reloading, true);
     console.log('bridge OK: self-reload replies before reloading');
-  } finally { c.close(); }
+  } finally { c.close(); stopDaemon(profile); }
   console.log('e2e OK');
 } finally {
   chrome.kill();
