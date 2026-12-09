@@ -1,6 +1,6 @@
 # AgentMEMORY
 
-Aktualizováno: 2026-12-09 14:18
+Aktualizováno: 2026-12-09 14:23
 
 ## Cíl repa
 Claude Code plugin `never-give-up`: když Claude nemá přístup/nástroj, má si ho naprogramovat a použít, ne to vzdát.
@@ -10,11 +10,12 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 ## Stav a jak spustit
 - Vše v TypeScriptu, Node 24 (min. 22.18) spouští `.ts` přímo (type stripping) – žádný build pro CLI/hooky/testy.
 - Rozšíření: zdroj `src/extension/*.ts` → `npm run build` (node:module stripTypeScriptTypes) → `skills/browser-hands/extension/*.js` (commitovat; test hlídá čerstvost).
-- `npm install` (jen typescript + typy), `npm run typecheck`, `npm test` (16 testů), `npm run test:e2e` (headless Chrome, potřebuje síť na example.com a slashunderscore.com, ~1 min).
+- `npm install` (jen typescript + typy), `npm run typecheck`, `npm test` (= `node --test`, najde všechny `*.test.ts` vč. `tools/`; 17 testů), `npm run test:e2e` (headless Chrome, potřebuje síť na example.com a slashunderscore.com, ~1 min).
 - Plugin: `claude plugin validate .`; lokálně `claude --plugin-dir <repo>`; instalace `/plugin install never-give-up --marketplace MonsterMarian/BeterAndStrongerClaudeBrowser`.
 
 ## Hotovo
-- Nainstalováno uživateli: marketplace `never-give-up` (GitHub) + plugin `never-give-up@never-give-up`, scope user, ověřeno v nové session.
+- Nainstalováno uživateli z TÉTO složky (marketplace typu directory) + plugin `never-give-up@never-give-up` 0.7.0, scope user – Claude Code čte plugin přímo odsud (`CLAUDE_PLUGIN_ROOT` = tento klon), ověřeno v nové session.
+- MIT LICENSE; nástroje, které si Claude vyrobí, patří do `tools/` (veřejné, commit) a `tools/local/` (gitignored, soukromé).
 - Přepis JS → TS (cdp.ts, extension, testy), e2e prošlo před i po přepisu.
 - Plugin manifest + marketplace, hooks (PostToolUseFailure, PostToolUse mcp__.*, Stop), skill self-tooling.
 - Ověřeno naostro `claude -p --plugin-dir`: skilly načtené, hook po `command not found` doručil připomínku.
@@ -23,8 +24,8 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Nic.
 
 ## Další kroky
-- Po změnách v repu: push, pak `claude plugin marketplace update never-give-up` + `claude plugin update never-give-up@never-give-up` (instalace bere kód z GitHubu, ne z této složky).
-- LICENSE chybí (jen pro odeslání do oficiálního katalogu).
+- Změny hooků/skillů platí od další session nebo po `/reload-plugins`; nástroje v `tools/` hned. Po zvýšení verze `claude plugin update never-give-up@never-give-up`.
+- Neověřeno: `claude plugin marketplace add ./relativní-cesta` z README (testováno jen s absolutní cestou).
 
 ## Rozhodnutí a poznámky
 - TS, ne Rust: rozšíření musí být JS, CLI je lepidlo kolem JSON/WebSocketu; Rust = kompilace + binárka na platformu bez přínosu.
@@ -33,8 +34,10 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Hook nikdy nereaguje na odmítnutí uživatelem / hook / policy (regex DECIDED); Stop blokuje jen jednou (`stop_hook_active`).
 - Past: `import()` absolutní Windows cesty v Node chce `file:///C:/...` URL, ne `C:\...`.
 - Past: `import.meta.main` nepoužívat (není v Node 22.18) – entry se pozná přes `pathToFileURL(process.argv[1])`.
-- Vlastní nástroje Clauda patří do `~/.claude/self-tools/` (+ README.md index), hook je vypisuje v připomínce.
+- Vlastní nástroje Clauda patří do pluginu `tools/` (index v `tools/README.md`), hook je vypisuje v připomínce. Repo je veřejné → osobní/licencovaný kód (např. TradingView) jen do `tools/local/`.
+- Instalace z GitHubu = kopie v cache, kterou update přepíše → nástroje by se ztratily; proto instalace z klonu. Hook to pozná podle chybějícího `.git`.
 
 ## Log
 - 2026-12-09 14:13 — „udělej z repa plugin, který Clauda nutí si chybějící nástroj naprogramovat; přepiš do TS/Rust“ → přepis do TS, plugin never-give-up (hooky + skill self-tooling), testy + živý test pluginu.
 - 2026-12-09 14:18 — „nainstaluj“ → marketplace z GitHubu + plugin nainstalován (user scope), ověřeno.
+- 2026-12-09 14:23 — „přidej MIT LICENSE, nástroj ať je součástí pluginu a Claude ho může měnit“ → LICENSE, tools/ v pluginu, instalace z lokálního klonu, hook/skill/README upraveny, v0.7.0.

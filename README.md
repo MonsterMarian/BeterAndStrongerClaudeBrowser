@@ -4,17 +4,25 @@
 
 A Claude Code plugin for one idea: **when Claude can't do something, it programs the tool it is missing and then uses it** - instead of saying "I can't" or handing the step back to you.
 
-- **Skill `self-tooling`** - how to turn "no access" into a small script (TypeScript run directly by Node), prove it works, and keep reusable tools in `~/.claude/self-tools/`.
+- **Skill `self-tooling`** - how to turn "no access" into a small script (TypeScript run directly by Node), prove it works, and keep reusable tools inside the plugin (`tools/`, private ones in `tools/local/`). Claude may also fix and extend the plugin itself.
 - **Skill `browser-hands`** - ready-made hands for your real Chrome: a bridge extension and the `cdp.ts` CLI (below).
 - **Hooks** - every time a tool fails with something that looks like missing access (`not connected`, `command not found`, `403`, `chrome://`, frozen tab, ...), Claude gets a reminder not to give up but to use these skills. When its final reply gives up ("I can't", "nelze", "you'll have to do it yourself"), the Stop hook asks it for one more attempt (once). A user's denial, a hook/policy block or a safety rule never triggers it.
 
 ## Install
 
+Install from a **clone**, so Claude Code runs the plugin straight from that folder and Claude can add tools and change the plugin (and push the changes):
+
+```powershell
+git clone https://github.com/MonsterMarian/BeterAndStrongerClaudeBrowser
 ```
-/plugin install never-give-up --marketplace MonsterMarian/BeterAndStrongerClaudeBrowser
+```powershell
+claude plugin marketplace add ./BeterAndStrongerClaudeBrowser
+```
+```powershell
+claude plugin install never-give-up@never-give-up
 ```
 
-or `/plugin marketplace add MonsterMarian/BeterAndStrongerClaudeBrowser` and then `/plugin install never-give-up@never-give-up`. For a local clone: `claude --plugin-dir <clone>`.
+Edits in the clone take effect at the next session or after `/reload-plugins`. Read-only alternative (a copy that updates overwrite, so self-made tools don't last): `/plugin install never-give-up --marketplace MonsterMarian/BeterAndStrongerClaudeBrowser`. One session only: `claude --plugin-dir <clone>`.
 
 Needs **Node 22.18+** (runs the `.ts` files directly, no build, no dependencies). For the browser part also:
 
@@ -84,6 +92,7 @@ Every call times out after 30 s (`HANDS_TIMEOUT`).
 
 ## Security
 
+- The repo is public: self-made tools in `tools/` are committed and pushed, so anything personal or licensed belongs in `tools/local/` (gitignored). The skill tells Claude so.
 - Only the allowed pages above can send commands. Whoever controls the scripts on slashunderscore.com can drive the bridge; to avoid that, fork and put your own domain into `manifest.json` (`externally_connectable`, `content_scripts`, `web_accessible_resources`).
 - The bridge refuses to toggle itself, and toggles Claude in Chrome only with `force: true`.
 - While remote debugging is on, any local program has full access to the browser. Turn it off when not needed.
@@ -106,6 +115,10 @@ Why TypeScript and not Rust: the extension must be JavaScript anyway, and `cdp.t
 ## Icon
 
 Generated with Google Flow. `skills/browser-hands/extension/icons/make-icons.ps1 <source>` rebuilds the 16-128 px PNGs.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
 
 ## Prior art
 

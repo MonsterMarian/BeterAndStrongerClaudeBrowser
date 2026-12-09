@@ -2,13 +2,15 @@
 // give up, remind it to use Browser Hands or build the missing tool (skill self-tooling) instead of handing up.
 // Never fires on the user's own refusals or on hook/policy blocks: those are decisions, not missing tools.
 // Silent on any error of its own (exit 0, no output) so it can never break a session.
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
-export const SELF_TOOLS = join(homedir(), '.claude', 'self-tools');
+// Installed from a local clone (or --plugin-dir) Claude Code runs the plugin straight from that folder: Claude can edit it,
+// and its own tools live inside it. Installed from GitHub it is a copy that updates overwrite.
 const ROOT = process.env.CLAUDE_PLUGIN_ROOT || resolve(import.meta.dirname, '..');
+export const TOOLS = join(ROOT, 'tools');
+const editable = () => existsSync(join(ROOT, '.git'));
 
 const NO_ACCESS = /not connected|permission denied|access (?:is )?denied|\bEACCES\b|\bEPERM\b|forbidden|\b40[13]\b|unauthori[sz]ed|not allowed|(?:cannot|can't|could not|unable to) (?:access|open|reach|connect)|no access|blocked|chrome(?:-extension)?:\/\/|timed out|renderer may be frozen|not installed|command not found|is not recognized as|no such (?:tool|command|file or directory)|unknown (?:tool|command)|not supported|unsupported|not available|unavailable/i;
 // The user's decision or a guard someone set up on purpose: respect it, never push past it.
@@ -24,8 +26,10 @@ const GAVE_UP = [
 export const noAccess = (text: string) => NO_ACCESS.test(text) && !DECIDED.test(text);
 export const gaveUp = (text: string) => (DECIDED.test(text) ? null : GAVE_UP.map((re) => text.match(re)?.[0].trim()).find(Boolean) ?? null);
 
+// tools/*.ts (public, committed) + tools/local/*.ts (private, gitignored)
 function selfTools(): string[] {
-  try { return readdirSync(SELF_TOOLS).filter((f) => f !== 'README.md').slice(0, 30); } catch { return []; }
+  const ls = (d: string, pre = '') => { try { return readdirSync(d).filter((f) => /.(ts|mjs|js|ps1|sh|py)$/.test(f)).map((f) => pre + f); } catch { return []; } };
+  return [...ls(TOOLS), ...ls(join(TOOLS, 'local'), 'local/')].slice(0, 40);
 }
 
 export function reminder(why: string) {
@@ -33,7 +37,7 @@ export function reminder(why: string) {
   return [
     `[never-give-up] ${why} That is a missing capability, not a dead end - don't give up or hand the step to the user yet:`,
     `1. Browser trouble (Claude in Chrome not connected, chrome:// pages, frozen tab, upload dialog, [BLOCKED] output, extension state, trusted clicks): skill browser-hands, e.g. \`node "${join(ROOT, 'skills', 'browser-hands', 'cdp.ts')}" tabs\`.`,
-    `2. No tool for it: skill self-tooling - write the smallest script that does it (TypeScript runs as \`node x.ts\`), run it, fix it until the result is really there, then use it. Keep reusable ones in ${SELF_TOOLS}${tools.length ? ` (already there: ${tools.join(', ')})` : ''}.`,
+    `2. No tool for it: skill self-tooling - write the smallest script that does it (TypeScript runs as \`node x.ts\`), run it, fix it until the result is really there, then use it. Reusable ones go into the plugin itself: ${TOOLS} (private ones in tools/local)${tools.length ? `; already there: ${tools.join(', ')}` : ''}.${!editable() ? ' This install is a read-only copy (no .git): tools added here are lost on update - tell the user to install the plugin from a clone (README).' : ' The plugin is a git clone you may change: fix or extend cdp.ts, the bridge, hooks and skills too.'}`,
     `Stop only if the block is the user's decision, a permission they denied, or a safety rule (credentials, payments, CAPTCHAs, destructive steps without consent) - then say so plainly.`,
   ].join('\n');
 }

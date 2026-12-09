@@ -2,11 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { noAccess, gaveUp, decide } from '../hooks/no-give-up.ts';
+import { noAccess, gaveUp, decide, reminder, TOOLS } from '../hooks/no-give-up.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -55,4 +55,17 @@ test('the command in hooks.json runs the hook (Windows path in CLAUDE_PLUGIN_ROO
   assert.match(JSON.parse(out).hookSpecificOutput.additionalContext, /browser-hands/);
   assert.equal(execSync(cmd, { env, input: '{"hook_event_name":"Stop","last_assistant_message":"Done."}' }).toString(), '');
   assert.equal(execSync(cmd, { env, input: 'not json' }).toString(), '', 'silent on bad input');
+});
+
+test('reminder lists the tools inside the plugin (tools/ and tools/local/) and says the clone is editable', () => {
+  assert.equal(TOOLS, join(ROOT, 'tools'));
+  const local = join(TOOLS, 'local'), probe = join(local, 'zz-probe-tool.ts');
+  mkdirSync(local, { recursive: true });
+  writeFileSync(probe, '// probe\n');
+  try {
+    const r = reminder('x.');
+    assert.match(r, /local\/zz-probe-tool\.ts/);
+    assert.ok(!r.includes('README.md'), 'README is not a tool');
+    assert.match(r, /git clone you may change/);
+  } finally { rmSync(probe); }
 });

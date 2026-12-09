@@ -12,5 +12,6 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["skills/**/*.ts", "src/**/*.ts", "hooks/**/*.ts", "scripts/**/*.ts"]
+  "include": ["skills/**/*.ts", "src/**/*.ts", "hooks/**/*.ts", "scripts/**/*.ts", "tools/**/*.ts"],
+  "exclude": ["tools/**/*.test.ts"]
 }

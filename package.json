@@ -1,12 +1,13 @@
 {
   "name": "better-and-stronger-claude-browser",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "engines": { "node": ">=22.18" },
   "scripts": {
     "build": "node scripts/build.ts",
     "typecheck": "tsc && tsc -p tests",
-    "test": "node --test tests/unit.test.ts tests/hook.test.ts",
+    "test": "node --test",
     "test:e2e": "node tests/e2e.ts"
   },
   "devDependencies": {

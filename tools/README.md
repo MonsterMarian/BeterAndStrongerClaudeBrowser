@@ -1,0 +1,13 @@
+# Tools Claude built for itself
+
+Part of the `never-give-up` plugin. When Claude lacks a tool, it writes one here (skill `self-tooling`), proves it works, and reuses it next time. The hook lists this folder in every "don't give up" reminder.
+
+- `tools/<verb-noun>.ts` - public, committed to this repo. Nothing personal, licensed or secret.
+- `tools/local/` - private tools (gitignored): personal data, paths, licensed code, anything that must not be public.
+- Run: `node tools/<name>.ts ...` (Node 22.18+, no build). Browser tools import from `../skills/browser-hands/cdp.ts`.
+- Header: the first two comment lines say what the tool does and how to call it.
+- Non-trivial logic gets `tools/<name>.test.ts` (picked up by `npm test`).
+- Claude may change any tool here, and the rest of the plugin: after a change `npm run typecheck && npm test`, commit, push, `/reload-plugins`.
+
+| Tool | What it does |
+|---|---|
