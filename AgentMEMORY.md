@@ -1,6 +1,6 @@
 # AgentMEMORY
 
-Aktualizováno: 2026-12-09 14:13
+Aktualizováno: 2026-12-09 14:18
 
 ## Cíl repa
 Claude Code plugin `never-give-up`: když Claude nemá přístup/nástroj, má si ho naprogramovat a použít, ne to vzdát.
@@ -14,6 +14,7 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Plugin: `claude plugin validate .`; lokálně `claude --plugin-dir <repo>`; instalace `/plugin install never-give-up --marketplace MonsterMarian/BeterAndStrongerClaudeBrowser`.
 
 ## Hotovo
+- Nainstalováno uživateli: marketplace `never-give-up` (GitHub) + plugin `never-give-up@never-give-up`, scope user, ověřeno v nové session.
 - Přepis JS → TS (cdp.ts, extension, testy), e2e prošlo před i po přepisu.
 - Plugin manifest + marketplace, hooks (PostToolUseFailure, PostToolUse mcp__.*, Stop), skill self-tooling.
 - Ověřeno naostro `claude -p --plugin-dir`: skilly načtené, hook po `command not found` doručil připomínku.
@@ -22,7 +23,7 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Nic.
 
 ## Další kroky
-- Plugin není nainstalovaný v uživatelově Claude Code (čeká na souhlas uživatele).
+- Po změnách v repu: push, pak `claude plugin marketplace update never-give-up` + `claude plugin update never-give-up@never-give-up` (instalace bere kód z GitHubu, ne z této složky).
 - LICENSE chybí (jen pro odeslání do oficiálního katalogu).
 
 ## Rozhodnutí a poznámky
@@ -36,3 +37,4 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 
 ## Log
 - 2026-12-09 14:13 — „udělej z repa plugin, který Clauda nutí si chybějící nástroj naprogramovat; přepiš do TS/Rust“ → přepis do TS, plugin never-give-up (hooky + skill self-tooling), testy + živý test pluginu.
+- 2026-12-09 14:18 — „nainstaluj“ → marketplace z GitHubu + plugin nainstalován (user scope), ověřeno.
