@@ -1,8 +1,10 @@
+// GENERATED from src/extension/control-tab.ts by `npm run build` - edit the .ts.
 // Makes Claude's control tab recognizable to the user.
 // slashunderscore.com/#claude-hands: keep the site, add a small badge. example.com (fallback): replace the page.
+// Source of skills/browser-hands/extension/control-tab.js (npm run build).
 const NAME = 'Claude Browser Hands';
 const NOTE = 'Ovládací karta Clauda: odsud spravuje rozšíření a karty. Nic tu nedělej, Claude ji po sobě zavře.';
-const icon = (size) => chrome.runtime.getURL(`icons/icon${size}.png`);
+const icon = (size        ) => chrome.runtime.getURL(`icons/icon${size}.png`);
 
 if (location.hostname === 'example.com') {
   document.title = NAME;

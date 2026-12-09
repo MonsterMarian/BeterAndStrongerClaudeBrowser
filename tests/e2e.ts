@@ -1,13 +1,17 @@
 // End-to-end: real Chrome (temp profile, headless) + CDP over --remote-debugging-pipe.
 // Loads the bridge + a dummy extension, then drives the bridge from https://example.com exactly like Claude in Chrome's javascript_tool would.
-// Usage: node tests/e2e.mjs [path-to-chrome]   (needs network access to example.com)
+// Usage: node tests/e2e.ts [path-to-chrome]   (needs network access to example.com)
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
-import { connect, targets, getStorage, setStorage, logs, evaluate, hands, tabs, evalPage, net, recover, upload, click, uninstall } from '../skills/browser-hands/cdp.mjs';
+import { connect, targets, getStorage, setStorage, logs, evaluate, hands, tabs, evalPage, net, recover, upload, click, uninstall } from '../skills/browser-hands/cdp.ts';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import type { Readable, Writable } from 'node:stream';
+import type { AddressInfo } from 'node:net';
+
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const CHROME = process.argv[2] || process.env.CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const BRIDGE_ID = 'ahpnamikcofnoeieghfbngknbcojihol';
@@ -21,22 +25,22 @@ const chrome = spawn(CHROME, [
 
 // CDP pipe protocol: NUL-terminated JSON; we write fd 3, Chrome writes fd 4.
 let seq = 0, buf = '';
-const pending = new Map();
-chrome.stdio[4].on('data', (d) => {
+const pending = new Map<number, { res: (v: Json) => void; rej: (e: Error) => void }>();
+(chrome.stdio[4] as Readable).on('data', (d) => {
   buf += d;
-  let i;
+  let i: number;
   while ((i = buf.indexOf('\0')) >= 0) {
     const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
     const p = pending.get(m.id);
     if (p) { pending.delete(m.id); m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result); }
   }
 });
-const cdp = (method, params = {}, sessionId) => new Promise((res, rej) => {
+const cdp = (method: string, params: object = {}, sessionId?: string) => new Promise<Json>((res, rej) => {
   const id = ++seq; pending.set(id, { res, rej });
-  chrome.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
+  (chrome.stdio[3] as Writable).write(JSON.stringify({ id, method, params, sessionId }) + '\0');
 });
 
-const bridge = (sessionId) => async (cmd, args = {}) => {
+const bridge = (sessionId: string) => async (cmd: string, args: object = {}): Promise<Json> => {
   const expression = `new Promise(r => chrome.runtime.sendMessage(${JSON.stringify(BRIDGE_ID)}, ${JSON.stringify({ cmd, args })}, r))`;
   const { result, exceptionDetails } = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
   if (exceptionDetails) throw new Error(JSON.stringify(exceptionDetails));
@@ -87,9 +91,9 @@ try {
 
   // no extra page on dev work: the bridge answers on localhost too; the example.com control tab explains itself
   const srv = createServer((_q, res) => res.end('<!doctype html><title>dev app</title>dev'));
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(undefined)));
   try {
-    const { targetId: lt } = await cdp('Target.createTarget', { url: `http://localhost:${srv.address().port}/` });
+    const { targetId: lt } = await cdp('Target.createTarget', { url: `http://localhost:${(srv.address() as AddressInfo).port}/` });
     const { sessionId: ls } = await cdp('Target.attachToTarget', { targetId: lt, flatten: true });
     for (let i = 0; ; i++) {
       const { result } = await cdp('Runtime.evaluate', { expression: '!!(window.chrome && chrome.runtime && chrome.runtime.sendMessage)', returnByValue: true }, ls);
@@ -159,7 +163,7 @@ try {
     console.log('cdp OK: tabs, page, net (+bodies)');
 
     // frozen tabs: bridge recover (by tabId) and cdp recover (by title)
-    const frozen = async (title) => {
+    const frozen = async (title: string) => {
       const { targetId } = await cdp('Target.createTarget', { url: `data:text/html,<title>${title}</title>` });
       while (!(await tabs(c)).some((t) => t.title === title)) await new Promise((r) => setTimeout(r, 100));
       await evalPage(c, title, 'setTimeout(() => { for (;;); }, 50); 1');

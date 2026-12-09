@@ -1,21 +1,22 @@
 #!/usr/bin/env node
 // Browser Hands CDP CLI: hands for the user's real Chrome that work even when Claude in Chrome is stuck or disconnected.
+// TypeScript, run directly by Node 22.18+ (type stripping). Self-made tools can import it: connect, evalPage, click, ...
 // Needs Chrome 144+ with remote debugging allowed at chrome://inspect/#remote-debugging (Chrome asks to Allow the connection).
 // <ext> = extension id; <tab> = page targetId or a unique URL/title substring.
 //
-//   node cdp.mjs hands <cmd> ['<json args>']        bridge commands without Claude in Chrome (list, reload, recover, ...)
-//   node cdp.mjs targets [ext]                       running service workers/pages of extensions
-//   node cdp.mjs storage <ext> [area] [key..]        read chrome.storage (local|sync|session|managed, default local)
-//   node cdp.mjs set <ext> <area> '<json>'           merge JSON object into chrome.storage.<area>
-//   node cdp.mjs logs <ext> [seconds=3]              buffered + live console messages and uncaught errors
-//   node cdp.mjs eval <ext> '<js>'                   evaluate in the extension (top-level await ok), prints JSON
-//   node cdp.mjs uninstall <ext> [--force]           remove an extension silently (it calls uninstallSelf); needs the bridge to verify
-//   node cdp.mjs tabs                                all page tabs: targetId, url, title
-//   node cdp.mjs page <tab> '<js>'                   evaluate in a web page, output NOT redacted
-//   node cdp.mjs net <tab> [seconds=5] [--reload] [--bodies=<url regex>]   capture network requests (+ response bodies)
-//   node cdp.mjs recover <tab>                       frozen tab: reopen same URL, close the stuck one
-//   node cdp.mjs click <tab> '<css | text=...>'      real (trusted) click: Google account chooser, "I agree" checkboxes/buttons
-//   node cdp.mjs upload <tab> <file..> [--click=<css | text=...>] [--timeout=30]   answer the next file-chooser dialog with files
+//   node cdp.ts hands <cmd> ['<json args>']        bridge commands without Claude in Chrome (list, reload, recover, ...)
+//   node cdp.ts targets [ext]                       running service workers/pages of extensions
+//   node cdp.ts storage <ext> [area] [key..]        read chrome.storage (local|sync|session|managed, default local)
+//   node cdp.ts set <ext> <area> '<json>'           merge JSON object into chrome.storage.<area>
+//   node cdp.ts logs <ext> [seconds=3]              buffered + live console messages and uncaught errors
+//   node cdp.ts eval <ext> '<js>'                   evaluate in the extension (top-level await ok), prints JSON
+//   node cdp.ts uninstall <ext> [--force]           remove an extension silently (it calls uninstallSelf); needs the bridge to verify
+//   node cdp.ts tabs                                all page tabs: targetId, url, title
+//   node cdp.ts page <tab> '<js>'                   evaluate in a web page, output NOT redacted
+//   node cdp.ts net <tab> [seconds=5] [--reload] [--bodies=<url regex>]   capture network requests (+ response bodies)
+//   node cdp.ts recover <tab>                       frozen tab: reopen same URL, close the stuck one
+//   node cdp.ts click <tab> '<css | text=...>'      real (trusted) click: Google account chooser, "I agree" checkboxes/buttons
+//   node cdp.ts upload <tab> <file..> [--click=<css | text=...>] [--timeout=30]   answer the next file-chooser dialog with files
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve as resolvePath } from 'node:path';
 import { homedir } from 'node:os';
@@ -23,33 +24,44 @@ import { pathToFileURL } from 'node:url';
 
 const BRIDGE = 'ahpnamikcofnoeieghfbngknbcojihol';
 const TIMEOUT = Number(process.env.HANDS_TIMEOUT || 30) * 1000;
-const USER_DATA = process.env.CHROME_USER_DATA || {
+const USER_DATA = process.env.CHROME_USER_DATA || ({
   win32: join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'User Data'),
   darwin: join(homedir(), 'Library', 'Application Support', 'Google', 'Chrome'),
-}[process.platform] || join(homedir(), '.config', 'google-chrome');
-const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+} as Record<string, string>)[process.platform] || join(homedir(), '.config', 'google-chrome');
+const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
-export async function connect(userData = USER_DATA) {
-  let port, path;
+// The CDP protocol is large; only the shapes this CLI relies on are typed, payloads stay `any`.
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+export type Msg = { id?: number; method?: string; params?: Json; sessionId?: string; result?: Json; error?: { message: string } };
+export type Conn = {
+  send: (method: string, params?: Json, sessionId?: string) => Promise<Json>;
+  on: (fn: (m: Msg) => void) => () => boolean;
+  close: () => void;
+};
+export type Target = { targetId: string; type: string; url: string; title: string };
+type Pending = { ok: (v: Json) => void; fail: (e: Error) => void; method: string; timer: NodeJS.Timeout };
+
+export async function connect(userData: string = USER_DATA): Promise<Conn> {
+  let port: string, path: string;
   try { [port, path] = readFileSync(join(userData, 'DevToolsActivePort'), 'utf8').split('\n'); } catch {
     throw new Error(`No DevToolsActivePort in "${userData}". Ask the user to open chrome://inspect/#remote-debugging and allow remote debugging (or set CHROME_USER_DATA).`);
   }
   const ws = new WebSocket(`ws://127.0.0.1:${port.trim()}${path.trim()}`);
   await new Promise((ok, fail) => {
-    ws.onopen = ok;
+    ws.onopen = () => ok(undefined);
     ws.onerror = () => fail(new Error(`Cannot connect to Chrome on port ${port.trim()} - remote debugging off, Chrome closed, or the Allow dialog was declined.`));
   });
   let seq = 0;
-  const pending = new Map(), listeners = new Set();
+  const pending = new Map<number, Pending>(), listeners = new Set<(m: Msg) => void>();
   ws.onmessage = (e) => {
-    const m = JSON.parse(e.data);
+    const m: Msg = JSON.parse(String(e.data));
     const p = m.id && pending.get(m.id);
-    if (p) { pending.delete(m.id); clearTimeout(p.timer); m.error ? p.fail(new Error(`${p.method}: ${m.error.message}`)) : p.ok(m.result); } else listeners.forEach((fn) => fn(m));
+    if (p) { pending.delete(m.id!); clearTimeout(p.timer); m.error ? p.fail(new Error(`${p.method}: ${m.error.message}`)) : p.ok(m.result); } else listeners.forEach((fn) => fn(m));
   };
   // A hung renderer never answers; fail loudly instead of waiting forever.
-  const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
+  const send = (method: string, params: Json = {}, sessionId?: string) => new Promise<Json>((ok, fail) => {
     const id = ++seq;
-    const timer = setTimeout(() => { pending.delete(id); fail(new Error(`${method} timed out after ${TIMEOUT / 1000}s - renderer frozen? try: cdp.mjs recover <tab>`)); }, TIMEOUT);
+    const timer = setTimeout(() => { pending.delete(id); fail(new Error(`${method} timed out after ${TIMEOUT / 1000}s - renderer frozen? try: cdp.ts recover <tab>`)); }, TIMEOUT);
     timer.unref(); // abandoned requests must not keep the CLI alive
     pending.set(id, { ok, fail, method, timer });
     ws.send(JSON.stringify({ id, method, params, sessionId }));
@@ -57,26 +69,26 @@ export async function connect(userData = USER_DATA) {
   return { send, on: (fn) => (listeners.add(fn), () => listeners.delete(fn)), close: () => ws.close() };
 }
 
-const extOf = (url) => (url.match(/^chrome-extension:\/\/([a-p]{32})\//) || [])[1];
+const extOf = (url: string): string | undefined => (url.match(/^chrome-extension:\/\/([a-p]{32})\//) || [])[1];
 // A worker caught while starting can sit paused "waiting for debugger" and never answer evaluate; release it (no-op otherwise).
-const attachTo = async (c, targetId) => {
+const attachTo = async (c: Conn, targetId: string): Promise<{ sessionId: string }> => {
   const r = await c.send('Target.attachToTarget', { targetId, flatten: true });
   await c.send('Runtime.runIfWaitingForDebugger', {}, r.sessionId).catch(() => {});
   return r;
 };
 
-export async function targets(c, extId) {
+export async function targets(c: Conn, extId?: string): Promise<Target[]> {
   const { targetInfos } = await c.send('Target.getTargets');
-  return targetInfos.filter((t) => extOf(t.url) && (!extId || extOf(t.url) === extId))
+  return (targetInfos as Target[]).filter((t) => extOf(t.url) && (!extId || extOf(t.url) === extId))
     .map(({ targetId, type, url, title }) => ({ targetId, type, url, title }));
 }
 
-export async function tabs(c) {
+export async function tabs(c: Conn): Promise<Omit<Target, 'type'>[]> {
   const { targetInfos } = await c.send('Target.getTargets');
-  return targetInfos.filter((t) => t.type === 'page').map(({ targetId, url, title }) => ({ targetId, url, title }));
+  return (targetInfos as Target[]).filter((t) => t.type === 'page').map(({ targetId, url, title }) => ({ targetId, url, title }));
 }
 
-export async function pageTarget(c, q) {
+export async function pageTarget(c: Conn, q?: string) {
   if (!q) throw new Error('missing <tab> (targetId or URL/title substring, see `tabs`)');
   const all = await tabs(c);
   const hits = all.filter((t) => t.targetId === q).concat(all.filter((t) => t.targetId !== q && (t.url.includes(q) || t.title.includes(q))));
@@ -85,8 +97,8 @@ export async function pageTarget(c, q) {
 }
 
 // Evaluate and return a JSON value; a promise left as the completion value is awaited too (replMode does not unwrap it).
-async function run(c, sessionId, expression) {
-  const fail = (r) => { if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r; };
+async function run(c: Conn, sessionId: string, expression: string): Promise<Json> {
+  const fail = (r: Json) => { if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r; };
   let r = fail(await c.send('Runtime.evaluate', { expression, awaitPromise: true, replMode: true }, sessionId));
   if (r.result.subtype === 'promise') r = fail(await c.send('Runtime.awaitPromise', { promiseObjectId: r.result.objectId, returnByValue: true }, sessionId));
   else if (r.result.objectId) r = fail(await c.send('Runtime.callFunctionOn', { objectId: r.result.objectId, functionDeclaration: 'function () { return this; }', returnByValue: true }, sessionId));
@@ -94,14 +106,14 @@ async function run(c, sessionId, expression) {
 }
 
 // Session inside the extension: its service worker if running, else a background tab on its manifest.json (has chrome.* too).
-async function attach(c, extId) {
+async function attach(c: Conn, extId: string) {
   const ts = await targets(c, extId);
-  let t = ts.find((x) => x.type === 'service_worker') || ts.find((x) => x.type === 'page' && !x.url.endsWith('/manifest.json')); // skip our own closing temp tabs
-  let opened;
+  let t: { targetId: string } | undefined = ts.find((x) => x.type === 'service_worker') || ts.find((x) => x.type === 'page' && !x.url.endsWith('/manifest.json')); // skip our own closing temp tabs
+  let opened: string | undefined;
   if (!t) {
     const url = `chrome-extension://${extId}/manifest.json`;
     ({ targetId: opened } = await c.send('Target.createTarget', { url, background: true }));
-    t = { targetId: opened };
+    t = { targetId: opened! };
   }
   const { sessionId } = await attachTo(c, t.targetId);
   const done = () => (opened ? c.send('Target.closeTarget', { targetId: opened }) : c.send('Target.detachFromTarget', { sessionId })).catch(() => {});
@@ -120,23 +132,23 @@ async function attach(c, extId) {
   return { sessionId, done };
 }
 
-export async function evaluate(c, extId, expression) {
+export async function evaluate(c: Conn, extId: string, expression: string) {
   const { sessionId, done } = await attach(c, extId);
   try { return await run(c, sessionId, expression); } finally { await done(); }
 }
 
-export async function evalPage(c, q, expression) {
+export async function evalPage(c: Conn, q: string, expression: string) {
   const { sessionId } = await attachTo(c, (await pageTarget(c, q)).targetId);
   try { return await run(c, sessionId, expression); } finally { await c.send('Target.detachFromTarget', { sessionId }).catch(() => {}); }
 }
 
 const AREAS = ['local', 'sync', 'session', 'managed'];
-const area = (a) => { if (!AREAS.includes(a)) throw new Error(`area must be one of ${AREAS.join('|')}`); return a; };
-export const getStorage = (c, extId, a = 'local', keys = []) => evaluate(c, extId, `chrome.storage.${area(a)}.get(${keys.length ? JSON.stringify(keys) : 'null'})`);
-export const setStorage = (c, extId, a, obj) => evaluate(c, extId, `chrome.storage.${area(a)}.set(${JSON.stringify(obj)}).then(() => chrome.storage.${a}.get(null))`);
+const area = (a: string) => { if (!AREAS.includes(a)) throw new Error(`area must be one of ${AREAS.join('|')}`); return a; };
+export const getStorage = (c: Conn, extId: string, a = 'local', keys: string[] = []) => evaluate(c, extId, `chrome.storage.${area(a)}.get(${keys.length ? JSON.stringify(keys) : 'null'})`);
+export const setStorage = (c: Conn, extId: string, a: string, obj: object) => evaluate(c, extId, `chrome.storage.${area(a)}.set(${JSON.stringify(obj)}).then(() => chrome.storage.${a}.get(null))`);
 
 // Bridge commands straight over CDP: in the worker if it runs, else via a bridge page that messages (and wakes) the worker.
-export function hands(c, cmd, args = {}) {
+export function hands(c: Conn, cmd: string, args: object = {}) {
   const m = JSON.stringify({ cmd, args });
   return evaluate(c, BRIDGE, `typeof commands === 'object'
     ? (() => { const m = ${m}; if (!commands[m.cmd]) throw new Error('unknown cmd ' + m.cmd + ', known: ' + Object.keys(commands)); return commands[m.cmd](m.args, {}); })()
@@ -145,30 +157,30 @@ export function hands(c, cmd, args = {}) {
 
 // management.uninstall on another extension needs a user gesture + Chrome's confirm dialog; uninstallSelf needs neither,
 // so we make the target call it from inside. Verified through the bridge (gone from `get`).
-export async function uninstall(c, extId, { force = false } = {}) {
+export async function uninstall(c: Conn, extId: string, { force = false } = {}) {
   if (!force && (extId === BRIDGE || extId === 'fcoeoabgfenejglbffodgkkbkcdhcgfn')) throw new Error('refusing to uninstall the bridge or Claude in Chrome without --force');
   const { sessionId, done } = await attach(c, extId);
   // the context dies with the extension, so the evaluate may never answer
   await Promise.race([c.send('Runtime.evaluate', { expression: 'chrome.management.uninstallSelf()', awaitPromise: true }, sessionId).catch(() => {}), sleep(3000)]);
   await done();
   for (let i = 0; i < 30; i++) {
-    try { await hands(c, 'get', { id: extId }); } catch (e) { if (/no extension matches/.test(e.message)) return { uninstalled: extId }; throw e; }
+    try { await hands(c, 'get', { id: extId }); } catch (e) { if (/no extension matches/.test((e as Error).message)) return { uninstalled: extId }; throw e; }
     await sleep(200);
   }
   throw new Error(`${extId} is still installed after uninstallSelf`);
 }
 
 // Runtime.enable replays messages buffered since the context started, so startup errors show up too.
-export async function logs(c, extId, seconds = 3) {
+export async function logs(c: Conn, extId: string, seconds = 3) {
   const ts = await targets(c, extId);
   if (!ts.length) throw new Error('extension has no running service worker/pages - reload it with the bridge (or open its popup), then run logs again');
-  const out = [], sessions = new Map();
+  const out: { level: string; text: string; at: string }[] = [], sessions = new Map<string | undefined, string>();
   const off = c.on(({ method, params, sessionId }) => {
     const where = sessions.get(sessionId);
     if (!where) return;
     if (method === 'Runtime.consoleAPICalled') {
       const f = params.stackTrace?.callFrames?.[0];
-      out.push({ level: params.type, text: params.args.map((a) => a.value ?? a.description ?? a.type).join(' '), at: f ? `${f.url}:${f.lineNumber + 1}` : where });
+      out.push({ level: params.type, text: params.args.map((a: Json) => a.value ?? a.description ?? a.type).join(' '), at: f ? `${f.url}:${f.lineNumber + 1}` : where });
     } else if (method === 'Runtime.exceptionThrown') {
       const d = params.exceptionDetails;
       out.push({ level: 'exception', text: d.exception?.description || d.text, at: `${d.url || where}:${d.lineNumber + 1}` });
@@ -188,14 +200,15 @@ export async function logs(c, extId, seconds = 3) {
   return out;
 }
 
-export async function net(c, q, { seconds = 5, reload = false, bodies } = {}) {
+type Req = { id: string; method: string; url: string; type: string; postData?: string; status?: number; mime?: string; failed?: string; body?: string };
+export async function net(c: Conn, q: string, { seconds = 5, reload = false, bodies }: { seconds?: number; reload?: boolean; bodies?: string } = {}) {
   const { sessionId } = await attachTo(c, (await pageTarget(c, q)).targetId);
-  const reqs = new Map();
+  const reqs = new Map<string, Req>();
   const off = c.on(({ method, params: p, sessionId: s }) => {
     if (s !== sessionId) return;
     if (method === 'Network.requestWillBeSent') reqs.set(p.requestId, { id: p.requestId, method: p.request.method, url: p.request.url, type: p.type, postData: p.request.postData?.slice(0, 2000) });
-    else if (method === 'Network.responseReceived' && reqs.has(p.requestId)) Object.assign(reqs.get(p.requestId), { status: p.response.status, mime: p.response.mimeType });
-    else if (method === 'Network.loadingFailed' && reqs.has(p.requestId)) reqs.get(p.requestId).failed = p.errorText;
+    else if (method === 'Network.responseReceived' && reqs.has(p.requestId)) Object.assign(reqs.get(p.requestId)!, { status: p.response.status, mime: p.response.mimeType });
+    else if (method === 'Network.loadingFailed' && reqs.has(p.requestId)) reqs.get(p.requestId)!.failed = p.errorText;
   });
   try {
     await c.send('Network.enable', {}, sessionId);
@@ -208,44 +221,46 @@ export async function net(c, q, { seconds = 5, reload = false, bodies } = {}) {
       try {
         const b = await c.send('Network.getResponseBody', { requestId: r.id }, sessionId);
         r.body = b.base64Encoded ? `[base64 ${b.body.length} chars]` : b.body.slice(0, 20000);
-      } catch (e) { r.body = `[unavailable: ${e.message}]`; }
+      } catch (e) { r.body = `[unavailable: ${(e as Error).message}]`; }
     }
     return out;
   } finally { off(); await c.send('Target.detachFromTarget', { sessionId }).catch(() => {}); }
 }
 
-export async function recover(c, q) {
+export async function recover(c: Conn, q: string) {
   const t = await pageTarget(c, q);
   const { targetId } = await c.send('Target.createTarget', { url: t.url });
   await c.send('Target.closeTarget', { targetId: t.targetId }); // browser-side: works while the renderer hangs
-  return { closed: t.targetId, opened: targetId, url: t.url };
+  return { closed: t.targetId, opened: targetId as string, url: t.url };
 }
 
 // Runs in the page: `css` selector or `text=<visible text>` (case-insensitive, innermost match) -> center point of the element.
-function findEl(q) {
-  let el;
+// Serialized with toString(): type stripping leaves plain JS, so it must not reference anything outside itself.
+function findEl(q: string) {
+  const label = (e: Element) => ((e as HTMLElement).innerText || (e as HTMLInputElement).value || e.getAttribute('aria-label') || '');
+  let el: Element | null | undefined;
   if (q.startsWith('text=')) {
     const t = q.slice(5).trim().toLowerCase();
-    const has = (e) => e.checkVisibility() && (e.innerText || e.value || e.getAttribute('aria-label') || '').toLowerCase().includes(t);
+    const has = (e: Element) => e.checkVisibility() && label(e).toLowerCase().includes(t);
     const hits = [...document.querySelectorAll('body *')].filter((e) => has(e) && ![...e.children].some(has));
-    if (hits.length > 1) throw new Error(`ambiguous ${q}: ${hits.slice(0, 5).map((e) => `<${e.tagName.toLowerCase()}> "${e.innerText.trim().slice(0, 60)}"`).join(', ')} - use a css selector`);
+    if (hits.length > 1) throw new Error(`ambiguous ${q}: ${hits.slice(0, 5).map((e) => `<${e.tagName.toLowerCase()}> "${label(e).trim().slice(0, 60)}"`).join(', ')} - use a css selector`);
     el = hits[0];
   } else el = document.querySelector(q);
   if (!el) throw new Error('no element matches ' + q);
   el.scrollIntoView({ block: 'center' });
   const r = el.getBoundingClientRect();
-  return { x: r.x + r.width / 2, y: r.y + r.height / 2, el: `<${el.tagName.toLowerCase()}> "${(el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 60)}"` };
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2, el: `<${el.tagName.toLowerCase()}> "${label(el).trim().slice(0, 60)}"` };
 }
 
 // Real input events (isTrusted + user activation): file choosers, Google account chooser and consent checkboxes ignore el.click().
-async function clickIn(c, sessionId, q) {
-  const p = await run(c, sessionId, `(${findEl})(${JSON.stringify(q)})`);
+async function clickIn(c: Conn, sessionId: string, q: string): Promise<string> {
+  const p: ReturnType<typeof findEl> = await run(c, sessionId, `(${findEl})(${JSON.stringify(q)})`);
   for (const type of ['mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 }, sessionId);
   return p.el;
 }
 
 // shortcut: top document only (no iframes / shadow DOM, e.g. Google One Tap iframe or iframe cookie banners); add frame targeting when needed.
-export async function click(c, q, sel) {
+export async function click(c: Conn, q: string, sel: string) {
   if (!sel) throw new Error('missing <css | text=...>');
   const { sessionId } = await attachTo(c, (await pageTarget(c, q)).targetId);
   try { return { clicked: await clickIn(c, sessionId, sel) }; } finally { await c.send('Target.detachFromTarget', { sessionId }).catch(() => {}); }
@@ -253,16 +268,16 @@ export async function click(c, q, sel) {
 
 // Intercepts the page's next file-chooser (incl. ones a click creates on the fly) and fills it - no OS dialog.
 // Without `click`, waits for someone (e.g. Claude in Chrome's computer tool) to click the upload button.
-export async function upload(c, q, files, { click, timeout = 30 } = {}) {
+export async function upload(c: Conn, q: string, files: string[], { click, timeout = 30 }: { click?: string; timeout?: number } = {}) {
   if (!files.length) throw new Error('give at least one file');
   const abs = files.map((f) => resolvePath(f));
   abs.forEach((f) => { if (!existsSync(f)) throw new Error(`file not found: ${f}`); });
   const { sessionId } = await attachTo(c, (await pageTarget(c, q)).targetId);
-  let off = () => {};
+  let off = () => true;
   try {
     await c.send('Page.enable', {}, sessionId);
     await c.send('Page.setInterceptFileChooserDialog', { enabled: true }, sessionId);
-    const opened = new Promise((ok, no) => {
+    const opened = new Promise<{ backendNodeId: number; mode: string }>((ok, no) => {
       const t = setTimeout(() => no(new Error(`no file chooser opened within ${timeout}s`)), timeout * 1000);
       off = c.on(({ method, params, sessionId: s }) => { if (s === sessionId && method === 'Page.fileChooserOpened') { clearTimeout(t); ok(params); } });
     });
@@ -279,31 +294,31 @@ export async function upload(c, q, files, { click, timeout = 30 } = {}) {
   }
 }
 
-async function main(argv) {
-  const flags = Object.fromEntries(argv.filter((a) => a.startsWith('--')).map((a) => { const [k, ...v] = a.slice(2).split('='); return [k, v.length ? v.join('=') : true]; }));
+async function main(argv: string[]) {
+  const flags: Record<string, string | true> = Object.fromEntries(argv.filter((a) => a.startsWith('--')).map((a) => { const [k, ...v] = a.slice(2).split('='); return [k, v.length ? v.join('=') : true]; }));
   const [cmd, a1, ...rest] = argv.filter((a) => !a.startsWith('--'));
   const usage = readFileSync(new URL(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//   ')).map((l) => l.slice(5)).join('\n');
   const needExt = ['storage', 'set', 'logs', 'eval', 'uninstall'].includes(cmd);
   if (!cmd || (needExt && !/^[a-p]{32}$/.test(a1 || ''))) { console.error(`usage:\n${usage}`); process.exit(2); }
+  const str = (v: string | true | undefined) => (typeof v === 'string' ? v : undefined);
+  const cmds: Record<string, (c: Conn) => Promise<unknown>> = {
+    hands: (c) => hands(c, a1, rest[0] ? JSON.parse(rest[0]) : {}),
+    targets: (c) => targets(c, a1),
+    storage: (c) => getStorage(c, a1, rest[0], rest.slice(1)),
+    set: (c) => setStorage(c, a1, rest[0], JSON.parse(rest[1])),
+    logs: (c) => logs(c, a1, Number(rest[0] || 3)),
+    eval: (c) => evaluate(c, a1, rest.join(' ')),
+    uninstall: (c) => uninstall(c, a1, { force: !!flags.force }),
+    tabs: (c) => tabs(c),
+    page: (c) => evalPage(c, a1, rest.join(' ')),
+    net: (c) => net(c, a1, { seconds: Number(rest[0] || 5), reload: !!flags.reload, bodies: str(flags.bodies) }),
+    recover: (c) => recover(c, a1),
+    click: (c) => click(c, a1, rest.join(' ')),
+    upload: (c) => upload(c, a1, rest, { click: str(flags.click), timeout: Number(flags.timeout || 30) }),
+  };
+  if (!cmds[cmd]) { console.error(`unknown command "${cmd}"\n${usage}`); process.exit(2); }
   const c = await connect();
-  try {
-    const r = await ({
-      hands: () => hands(c, a1, rest[0] ? JSON.parse(rest[0]) : {}),
-      targets: () => targets(c, a1),
-      storage: () => getStorage(c, a1, rest[0], rest.slice(1)),
-      set: () => setStorage(c, a1, rest[0], JSON.parse(rest[1])),
-      logs: () => logs(c, a1, Number(rest[0] || 3)),
-      eval: () => evaluate(c, a1, rest.join(' ')),
-      uninstall: () => uninstall(c, a1, { force: !!flags.force }),
-      tabs: () => tabs(c),
-      page: () => evalPage(c, a1, rest.join(' ')),
-      net: () => net(c, a1, { seconds: Number(rest[0] || 5), reload: !!flags.reload, bodies: flags.bodies }),
-      recover: () => recover(c, a1),
-      click: () => click(c, a1, rest.join(' ')),
-      upload: () => upload(c, a1, rest, { click: flags.click, timeout: Number(flags.timeout || 30) }),
-    }[cmd] || (() => { console.error(`unknown command "${cmd}"\n${usage}`); process.exit(2); }))();
-    console.log(JSON.stringify(r, null, 2));
-  } finally { c.close(); }
+  try { console.log(JSON.stringify(await cmds[cmd](c), null, 2)); } finally { c.close(); }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2)).catch((e) => { console.error(e.message); process.exit(1); });

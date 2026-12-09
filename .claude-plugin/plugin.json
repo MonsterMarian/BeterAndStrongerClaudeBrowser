@@ -1,0 +1,9 @@
+{
+  "name": "never-give-up",
+  "version": "0.6.0",
+  "description": "Claude doesn't give up when it lacks access: it reaches for Browser Hands (CDP CLI + bridge extension for the user's Chrome) or programs the missing tool itself, then uses it. Hooks remind it on every access failure and before it gives up.",
+  "author": { "name": "MonsterMarian", "url": "https://github.com/MonsterMarian" },
+  "homepage": "https://github.com/MonsterMarian/BeterAndStrongerClaudeBrowser",
+  "repository": "https://github.com/MonsterMarian/BeterAndStrongerClaudeBrowser",
+  "keywords": ["browser", "chrome", "cdp", "self-tooling", "hooks", "skills"]
+}

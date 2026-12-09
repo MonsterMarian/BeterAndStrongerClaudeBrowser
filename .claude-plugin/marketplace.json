@@ -1,0 +1,14 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "never-give-up",
+  "description": "Claude that builds the tool it is missing instead of giving up.",
+  "owner": { "name": "MonsterMarian", "url": "https://github.com/MonsterMarian" },
+  "plugins": [
+    {
+      "name": "never-give-up",
+      "description": "Browser Hands for Chrome + self-tooling: when Claude lacks access, it programs a tool and uses it. Hooks keep reminding it.",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}

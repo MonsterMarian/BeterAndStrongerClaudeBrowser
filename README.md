@@ -1,27 +1,46 @@
 <p align="center"><img src="skills/browser-hands/extension/icons/icon128.png" width="96" height="96" alt="Claude Browser Hands"></p>
 
-# Claude Browser Hands
+# never-give-up - Claude Browser Hands
 
-A Claude Code skill that gives Claude in Chrome the abilities it lacks: managing extensions, recovering stuck tabs, and reaching into extensions, pages and network traffic.
+A Claude Code plugin for one idea: **when Claude can't do something, it programs the tool it is missing and then uses it** - instead of saying "I can't" or handing the step back to you.
 
-Two parts:
+- **Skill `self-tooling`** - how to turn "no access" into a small script (TypeScript run directly by Node), prove it works, and keep reusable tools in `~/.claude/self-tools/`.
+- **Skill `browser-hands`** - ready-made hands for your real Chrome: a bridge extension and the `cdp.ts` CLI (below).
+- **Hooks** - every time a tool fails with something that looks like missing access (`not connected`, `command not found`, `403`, `chrome://`, frozen tab, ...), Claude gets a reminder not to give up but to use these skills. When its final reply gives up ("I can't", "nelze", "you'll have to do it yourself"), the Stop hook asks it for one more attempt (once). A user's denial, a hook/policy block or a safety rule never triggers it.
 
-- **Bridge** - a small Chrome extension (`skills/browser-hands/extension`). Claude calls it from Claude in Chrome's `javascript_tool`.
-- **`cdp.mjs`** - a Node CLI that talks to your Chrome over the DevTools protocol. Works even when Claude in Chrome is stuck or disconnected.
+## Install
+
+```
+/plugin install never-give-up --marketplace MonsterMarian/BeterAndStrongerClaudeBrowser
+```
+
+or `/plugin marketplace add MonsterMarian/BeterAndStrongerClaudeBrowser` and then `/plugin install never-give-up@never-give-up`. For a local clone: `claude --plugin-dir <clone>`.
+
+Needs **Node 22.18+** (runs the `.ts` files directly, no build, no dependencies). For the browser part also:
+
+1. In `chrome://extensions`: Developer mode, Load unpacked, select `skills/browser-hands/extension` (in the plugin folder or your clone). The id is fixed: `ahpnamikcofnoeieghfbngknbcojihol`.
+2. For `cdp.ts`: enable remote debugging at `chrome://inspect/#remote-debugging` and click Allow when Chrome asks.
+
+## Browser Hands
+
+Gives Claude in Chrome the abilities it lacks: managing extensions, recovering stuck tabs, and reaching into extensions, pages and network traffic.
+
+- **Bridge** - a small Chrome extension (`skills/browser-hands/extension`, source in `src/extension/*.ts`). Claude calls it from Claude in Chrome's `javascript_tool`.
+- **`cdp.ts`** - a CLI that talks to your Chrome over the DevTools protocol. Works even when Claude in Chrome is stuck or disconnected. Self-made tools import its functions (`connect`, `evalPage`, `click`, `net`, ...).
 
 ## What it fixes
 
 | Problem | Command |
 |---|---|
 | Extension code changed, needs a reload in chrome://extensions | bridge `reload` + `refresh` |
-| "Browser extension is not connected" | `cdp.mjs hands reload` (restarts Claude in Chrome) |
-| "Renderer may be frozen" timeouts | bridge `recover`, `cdp.mjs recover` |
+| "Browser extension is not connected" | `cdp.ts hands reload` (restarts Claude in Chrome) |
+| "Renderer may be frozen" timeouts | bridge `recover`, `cdp.ts recover` |
 | Tab outside Claude's tab group | bridge `tabs` + `adopt` |
-| Upload button opens the OS file dialog | `cdp.mjs upload` |
-| Output redacted as `[BLOCKED: ...]` | `cdp.mjs page` |
-| Network of a logged-in page | `cdp.mjs net` |
-| What an extension saved or threw | `cdp.mjs storage`, `set`, `logs`, `eval` |
-| Remove an extension | `cdp.mjs uninstall` (silent, no dialog) |
+| Upload button opens the OS file dialog | `cdp.ts upload` |
+| Output redacted as `[BLOCKED: ...]` | `cdp.ts page` |
+| Network of a logged-in page | `cdp.ts net` |
+| What an extension saved or threw | `cdp.ts storage`, `set`, `logs`, `eval` |
+| Remove an extension | `cdp.ts uninstall` (silent, no dialog) |
 
 Bridge commands: `ping`, `list`, `get`, `enable`, `disable`, `reload`, `open`, `focus`, `tabs`, `refresh`, `recover`, `adopt`.
 
@@ -43,48 +62,46 @@ Allowed pages:
 
 The bridge updates itself: `reload` on its own id re-reads it from disk, no click in chrome://extensions.
 
-## cdp.mjs
+## cdp.ts
 
-Node 22+, no dependencies. Requires remote debugging enabled once at `chrome://inspect/#remote-debugging` (Chrome 144+).
+Node 22.18+, no dependencies. Requires remote debugging enabled once at `chrome://inspect/#remote-debugging` (Chrome 144+).
 
 ```
-node skills/browser-hands/cdp.mjs hands <cmd> ['<json args>']    # any bridge command, without Claude in Chrome
-node skills/browser-hands/cdp.mjs storage <ext> [area] [key..]   # read chrome.storage of an extension
-node skills/browser-hands/cdp.mjs set <ext> <area> '<json>'      # write it
-node skills/browser-hands/cdp.mjs logs <ext> [seconds]           # console messages and uncaught errors
-node skills/browser-hands/cdp.mjs eval <ext> '<js>'              # run JS inside an extension
-node skills/browser-hands/cdp.mjs uninstall <ext>                # remove an extension silently
-node skills/browser-hands/cdp.mjs tabs                           # list page tabs
-node skills/browser-hands/cdp.mjs page <tab> '<js>'              # run JS in a page, unredacted output
-node skills/browser-hands/cdp.mjs net <tab> [s] [--reload] [--bodies=<regex>]
-node skills/browser-hands/cdp.mjs recover <tab>
-node skills/browser-hands/cdp.mjs upload <tab> <file..> [--click=<css>]
+node skills/browser-hands/cdp.ts hands <cmd> ['<json args>']    # any bridge command, without Claude in Chrome
+node skills/browser-hands/cdp.ts storage <ext> [area] [key..]   # read chrome.storage of an extension
+node skills/browser-hands/cdp.ts set <ext> <area> '<json>'      # write it
+node skills/browser-hands/cdp.ts logs <ext> [seconds]           # console messages and uncaught errors
+node skills/browser-hands/cdp.ts eval <ext> '<js>'              # run JS inside an extension
+node skills/browser-hands/cdp.ts uninstall <ext>                # remove an extension silently
+node skills/browser-hands/cdp.ts tabs                           # list page tabs
+node skills/browser-hands/cdp.ts page <tab> '<js>'              # run JS in a page, unredacted output
+node skills/browser-hands/cdp.ts net <tab> [s] [--reload] [--bodies=<regex>]
+node skills/browser-hands/cdp.ts recover <tab>
+node skills/browser-hands/cdp.ts upload <tab> <file..> [--click=<css>]
 ```
 
 Every call times out after 30 s (`HANDS_TIMEOUT`).
-
-## Install
-
-1. Link the skill into Claude Code:
-   ```powershell
-   New-Item -ItemType Junction -Path "$HOME\.claude\skills\browser-hands" -Target "$PWD\skills\browser-hands"
-   ```
-2. In `chrome://extensions`: Developer mode, Load unpacked, select `skills/browser-hands/extension`. The id is fixed: `ahpnamikcofnoeieghfbngknbcojihol`.
-3. For `cdp.mjs`: enable remote debugging at `chrome://inspect/#remote-debugging` and click Allow when Chrome asks.
 
 ## Security
 
 - Only the allowed pages above can send commands. Whoever controls the scripts on slashunderscore.com can drive the bridge; to avoid that, fork and put your own domain into `manifest.json` (`externally_connectable`, `content_scripts`, `web_accessible_resources`).
 - The bridge refuses to toggle itself, and toggles Claude in Chrome only with `force: true`.
 - While remote debugging is on, any local program has full access to the browser. Turn it off when not needed.
-- `cdp.mjs page` and `net` bypass Claude in Chrome's redaction of tokens and cookies.
+- `cdp.ts page` and `net` bypass Claude in Chrome's redaction of tokens and cookies.
+- The hooks only add text for Claude to read; they never run, allow or change a tool call. The `self-tooling` skill tells Claude to stop at your refusals, denied permissions and safety rules (credentials, payments, CAPTCHAs) and to ask before irreversible steps.
 
-## Tests
+## Development
+
+TypeScript everywhere, run directly by Node (type stripping): no build for the CLI, hooks and tests. Only the extension is built, because Chrome loads plain `.js`: edit `src/extension/*.ts`, run `npm run build`, commit the generated `.js`.
 
 ```
-node --test tests/unit.test.mjs   # bridge logic against a mocked chrome API
-node tests/e2e.mjs                # real headless Chrome: every bridge and cdp.mjs command
+npm install          # TypeScript + types, only for the type check
+npm run typecheck    # tsc: strict for the code, lenient for tests
+npm test             # bridge logic on a mocked chrome API, build is fresh, hook rules + the hooks.json command
+npm run test:e2e     # real headless Chrome: every bridge and cdp.ts command
 ```
+
+Why TypeScript and not Rust: the extension must be JavaScript anyway, and `cdp.ts` is glue around JSON over a WebSocket and JS snippets evaluated in Chrome. Rust would add a compile step and a binary per platform without making that safer.
 
 ## Icon
 

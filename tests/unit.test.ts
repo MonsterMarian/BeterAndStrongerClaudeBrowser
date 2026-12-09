@@ -1,7 +1,8 @@
-// Runs background.js against a mocked chrome.* API.
+// Runs the built background.js against a mocked chrome.* API (and checks the build is fresh).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { FILES, build } from '../scripts/build.ts';
 
 const SRC = readFileSync(new URL('../skills/browser-hands/extension/background.js', import.meta.url), 'utf8');
 
@@ -43,8 +44,8 @@ function boot() {
   };
   let internal;
   new Function('chrome', SRC)(chrome);
-  const send = (cmd, args, sender = {}) => new Promise((res) => listener({ cmd, args }, sender, res));
-  return { send, calls, internal: (cmd, args) => new Promise((res) => internal({ cmd, args }, {}, res)) };
+  const send = (cmd: string, args?: object, sender = {}) => new Promise<any>((res) => listener({ cmd, args }, sender, res));
+  return { send, calls, internal: (cmd: string, args?: object) => new Promise<any>((res) => internal({ cmd, args }, {}, res)) };
 }
 
 test('ping and list', async () => {
@@ -128,4 +129,8 @@ test('guards: self and Claude in Chrome', async () => {
   assert.match((await send('reload', { id: 'fcoeoabgfenejglbffodgkkbkcdhcgfn' })).error, /force/);
   assert.deepEqual(calls, []);
   assert.equal((await send('disable', { id: 'fcoeoabgfenejglbffodgkkbkcdhcgfn', force: true })).ok, true);
+});
+
+test('extension .js is built from the current src/extension/*.ts (run `npm run build`)', () => {
+  for (const f of FILES) assert.equal(readFileSync(new URL(`../skills/browser-hands/extension/${f}.js`, import.meta.url), 'utf8'), build(f), f);
 });

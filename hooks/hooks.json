@@ -1,0 +1,14 @@
+{
+  "description": "Reminds Claude not to give up when it lacks access: after a tool failure that looks like a missing capability (and after short MCP replies saying so) it adds a note pointing to Browser Hands and self-tooling; when Claude's final reply gives up, it asks for one more attempt (once). Never fires on a user's denial or a hook/policy block. Changes no tool call.",
+  "hooks": {
+    "PostToolUseFailure": [
+      { "hooks": [{ "type": "command", "command": "node -e \"import(require('url').pathToFileURL(require('path').join(process.env.CLAUDE_PLUGIN_ROOT, 'hooks', 'no-give-up.ts')).href)\"", "timeout": 10 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "mcp__.*", "hooks": [{ "type": "command", "command": "node -e \"import(require('url').pathToFileURL(require('path').join(process.env.CLAUDE_PLUGIN_ROOT, 'hooks', 'no-give-up.ts')).href)\"", "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node -e \"import(require('url').pathToFileURL(require('path').join(process.env.CLAUDE_PLUGIN_ROOT, 'hooks', 'no-give-up.ts')).href)\"", "timeout": 10 }] }
+    ]
+  }
+}

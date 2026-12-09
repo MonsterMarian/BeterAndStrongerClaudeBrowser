@@ -1,8 +1,17 @@
 {
   "name": "better-and-stronger-claude-browser",
   "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
   "scripts": {
-    "test": "node --test tests/unit.test.mjs",
-    "test:e2e": "node tests/e2e.mjs"
+    "build": "node scripts/build.ts",
+    "typecheck": "tsc && tsc -p tests",
+    "test": "node --test tests/unit.test.ts tests/hook.test.ts",
+    "test:e2e": "node tests/e2e.ts"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   }
 }

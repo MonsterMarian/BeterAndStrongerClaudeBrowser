@@ -8,7 +8,7 @@ description: Extra hands for Claude in Chrome. Manage the user's Chrome extensio
 Two tools, same skill dir (`<skill-dir>` = folder of this file):
 
 - **Bridge** - companion extension *Claude Browser Hands* (`ahpnamikcofnoeieghfbngknbcojihol`), called from Claude in Chrome's `javascript_tool` on its control tab (see below).
-- **`cdp.mjs`** - Node 22+ CLI (no deps) run from the shell. Talks CDP to the user's real Chrome, so it works **even when Claude in Chrome is stuck or disconnected**.
+- **`cdp.ts`** - TypeScript CLI (no deps), run from the shell with Node 22.18+ (no build). Self-made tools can `import { connect, evalPage, click, net } from "<skill-dir>/cdp.ts"`. Talks CDP to the user's real Chrome, so it works **even when Claude in Chrome is stuck or disconnected**.
 
 ## When stuck - playbook
 
@@ -16,15 +16,15 @@ Two tools, same skill dir (`<skill-dir>` = folder of this file):
 |---|---|
 | Bridge says `unknown cmd`, or its files changed (repo update) | self-reload it yourself: `H('reload', {id: 'ahpnamikcofnoeieghfbngknbcojihol'})`, wait ~2.5 s, poll `ping` until it answers with the new version. **Never ask the user to reload the bridge** |
 | You edited an extension's code (content script, worker) | bridge `reload` it, then `refresh` the affected tabs - never ask the user to click ↻ in chrome://extensions (except for `manifest.json` changes) |
-| "Browser extension is not connected" / tabs_context hangs | `node <skill-dir>/cdp.mjs hands reload '{"id":"fcoeoabgfenejglbffodgkkbkcdhcgfn","force":true}'`, wait ~3 s, retry `tabs_context_mcp`. Still down (wrong account, multiple browsers) -> tell the user. Meanwhile `cdp.mjs` still works for reading pages/network |
-| "renderer may be frozen" / JS or screenshot timeouts | bridge `recover {tabId}` (keeps position + tab group). If the bridge is unreachable: `cdp.mjs recover <tab>`. If afterwards `tabs_context_mcp` says the group no longer exists: `tabs_context_mcp {createIfEmpty: true}`, open the control tab there, `adopt` the recovered tab (seen live when the recovered tab was mid-screenshot) |
+| "Browser extension is not connected" / tabs_context hangs | `node <skill-dir>/cdp.ts hands reload '{"id":"fcoeoabgfenejglbffodgkkbkcdhcgfn","force":true}'`, wait ~3 s, retry `tabs_context_mcp`. Still down (wrong account, multiple browsers) -> tell the user. Meanwhile `cdp.ts` still works for reading pages/network |
+| "renderer may be frozen" / JS or screenshot timeouts | bridge `recover {tabId}` (keeps position + tab group). If the bridge is unreachable: `cdp.ts recover <tab>`. If afterwards `tabs_context_mcp` says the group no longer exists: `tabs_context_mcp {createIfEmpty: true}`, open the control tab there, `adopt` the recovered tab (seen live when the recovered tab was mid-screenshot) |
 | "no tab group of its own" / "not in the same group" / need a user's existing tab | bridge `tabs` to find it, then `adopt {tabId}` pulls it into your group |
-| Upload button opens the OS file dialog | `cdp.mjs upload <tab> <file..> --click=<css>`; or run it in background without `--click` and click the button with `computer` |
-| "Sign in with Google" account chooser (popup or redirect), "I agree to the terms" checkbox/button, anything that ignores `el.click()` or Claude in Chrome won't click | `cdp.mjs tabs` (the popup is its own tab, e.g. `accounts.google.com`), then `cdp.mjs click accounts.google.com 'text=<email>'` / `click <tab> 'text=I agree'` / `click <tab> '<css>'`. Real trusted mouse click; `text=` = visible text, refuses if ambiguous. Then check the page moved on (`page <tab> 'location.href'`) |
-| Output shows `[BLOCKED: ...]` and the user needs that data | `cdp.mjs page <tab> '<js>'` (unredacted - see Rules) |
-| Need requests/responses of a logged-in page | `cdp.mjs net <tab> 5 --reload --bodies='api'` (or Claude in Chrome's `read_network_requests` if it works) |
-| User wants an extension removed | `cdp.mjs uninstall <ext>` - silent, no dialog (the extension calls `uninstallSelf` from inside; `chrome.management.uninstall` would need a human gesture + confirm). **Without cdp.mjs, unpacked extensions only** (`installType: development`; folder = `extensions.settings.<id>.path` in the profile's `Secure Preferences`): write `uninstall-me.html` (`<script src="uninstall-me.js">`) + `uninstall-me.js` (`chrome.management.uninstallSelf();`) into its folder, bridge `open` `chrome-extension://<id>/uninstall-me.html` with `active: false`, poll `list` until it's gone, then delete both files (repo stays clean). Only for an extension the user named; the source folder stays, its saved data is gone |
-| An extension misbehaves: what did it save, what did it throw | `cdp.mjs storage <ext>` / `logs <ext>` (reload first for startup errors) / `eval <ext> '<js>'` |
+| Upload button opens the OS file dialog | `cdp.ts upload <tab> <file..> --click=<css>`; or run it in background without `--click` and click the button with `computer` |
+| "Sign in with Google" account chooser (popup or redirect), "I agree to the terms" checkbox/button, anything that ignores `el.click()` or Claude in Chrome won't click | `cdp.ts tabs` (the popup is its own tab, e.g. `accounts.google.com`), then `cdp.ts click accounts.google.com 'text=<email>'` / `click <tab> 'text=I agree'` / `click <tab> '<css>'`. Real trusted mouse click; `text=` = visible text, refuses if ambiguous. Then check the page moved on (`page <tab> 'location.href'`) |
+| Output shows `[BLOCKED: ...]` and the user needs that data | `cdp.ts page <tab> '<js>'` (unredacted - see Rules) |
+| Need requests/responses of a logged-in page | `cdp.ts net <tab> 5 --reload --bodies='api'` (or Claude in Chrome's `read_network_requests` if it works) |
+| User wants an extension removed | `cdp.ts uninstall <ext>` - silent, no dialog (the extension calls `uninstallSelf` from inside; `chrome.management.uninstall` would need a human gesture + confirm). **Without cdp.ts, unpacked extensions only** (`installType: development`; folder = `extensions.settings.<id>.path` in the profile's `Secure Preferences`): write `uninstall-me.html` (`<script src="uninstall-me.js">`) + `uninstall-me.js` (`chrome.management.uninstallSelf();`) into its folder, bridge `open` `chrome-extension://<id>/uninstall-me.html` with `active: false`, poll `list` until it's gone, then delete both files (repo stays clean). Only for an extension the user named; the source folder stays, its saved data is gone |
+| An extension misbehaves: what did it save, what did it throw | `cdp.ts storage <ext>` / `logs <ext>` (reload first for startup errors) / `eval <ext> '<js>'` |
 | `chrome://` pages are blocked | the bridge covers chrome://extensions; for the rest say what the user must click |
 
 ## Bridge (from Claude in Chrome)
@@ -32,7 +32,7 @@ Two tools, same skill dir (`<skill-dir>` = folder of this file):
 1. Where to call from - never open extra pages for it:
    - the tab you already work in, if it is on `http://localhost` or `http://127.0.0.1` (any port) - the bridge answers there;
    - otherwise **one** control tab in your group on `https://slashunderscore.com/#claude-hands` (the site stays, the bridge adds a "Claude Browser Hands" badge and title prefix so the user knows what it is). Reuse it for every call; close it when the task is done. Fallback if that site does not load: `https://example.com` (restyled the same way).
-   - (only these origins can reach the bridge - opening it to every site would let any website toggle or remove the user's extensions; zero-tab alternative: `cdp.mjs hands` when remote debugging is on)
+   - (only these origins can reach the bridge - opening it to every site would let any website toggle or remove the user's extensions; zero-tab alternative: `cdp.ts hands` when remote debugging is on)
 2. `javascript_tool` (if the first call right after navigate errors with "browser-internal", retry):
 
 ```js
@@ -60,22 +60,22 @@ const H = (cmd, args = {}) => new Promise((ok, fail) => {
 `id` = extension id **or** unique case-insensitive name substring (`'ublock'`). Tab ids are the same ids Claude in Chrome uses.
 Claude in Chrome's output filter may redact bare id-like strings (`[BLOCKED: ...]`) - format results into text lines as above.
 
-## cdp.mjs (from the shell)
+## cdp.ts (from the shell)
 
 ```
-node <skill-dir>/cdp.mjs hands <cmd> ['<json args>']   # any bridge command above, without Claude in Chrome
-node <skill-dir>/cdp.mjs targets [ext]                  # running workers/pages of extensions
-node <skill-dir>/cdp.mjs storage <ext> [area] [key..]   # chrome.storage local|sync|session|managed = saved settings/values
-node <skill-dir>/cdp.mjs set <ext> <area> '<json>'      # merge values into storage, prints the new state
-node <skill-dir>/cdp.mjs logs <ext> [seconds]           # console + uncaught errors, incl. buffered since worker start
-node <skill-dir>/cdp.mjs eval <ext> '<js>'              # JS inside the extension (top-level await ok)
-node <skill-dir>/cdp.mjs uninstall <ext> [--force]      # remove it silently (refuses bridge / Claude in Chrome without --force)
-node <skill-dir>/cdp.mjs tabs                           # page targets: targetId, url, title
-node <skill-dir>/cdp.mjs page <tab> '<js>'              # JS in a web page, output not redacted
-node <skill-dir>/cdp.mjs net <tab> [s] [--reload] [--bodies=<url regex>]
-node <skill-dir>/cdp.mjs recover <tab>
-node <skill-dir>/cdp.mjs click <tab> '<css | text=...>'     # trusted click (top document only, no iframes)
-node <skill-dir>/cdp.mjs upload <tab> <file..> [--click=<css | text=...>] [--timeout=30]
+node <skill-dir>/cdp.ts hands <cmd> ['<json args>']   # any bridge command above, without Claude in Chrome
+node <skill-dir>/cdp.ts targets [ext]                  # running workers/pages of extensions
+node <skill-dir>/cdp.ts storage <ext> [area] [key..]   # chrome.storage local|sync|session|managed = saved settings/values
+node <skill-dir>/cdp.ts set <ext> <area> '<json>'      # merge values into storage, prints the new state
+node <skill-dir>/cdp.ts logs <ext> [seconds]           # console + uncaught errors, incl. buffered since worker start
+node <skill-dir>/cdp.ts eval <ext> '<js>'              # JS inside the extension (top-level await ok)
+node <skill-dir>/cdp.ts uninstall <ext> [--force]      # remove it silently (refuses bridge / Claude in Chrome without --force)
+node <skill-dir>/cdp.ts tabs                           # page targets: targetId, url, title
+node <skill-dir>/cdp.ts page <tab> '<js>'              # JS in a web page, output not redacted
+node <skill-dir>/cdp.ts net <tab> [s] [--reload] [--bodies=<url regex>]
+node <skill-dir>/cdp.ts recover <tab>
+node <skill-dir>/cdp.ts click <tab> '<css | text=...>'     # trusted click (top document only, no iframes)
+node <skill-dir>/cdp.ts upload <tab> <file..> [--click=<css | text=...>] [--timeout=30]
 ```
 
 - `<ext>` = extension id (from bridge `list`/`hands list`); `<tab>` = targetId or unique URL/title substring (CDP targetIds are not Claude in Chrome tab ids).
@@ -86,7 +86,7 @@ node <skill-dir>/cdp.mjs upload <tab> <file..> [--click=<css | text=...>] [--tim
 
 ## Rules
 
-- Toggling **Claude in Chrome** (`fcoeoabgfenejglbffodgkkbkcdhcgfn`) needs `force: true`. From the bridge it drops your own connection (you cannot re-enable it from there) - prefer `cdp.mjs hands reload` which survives it.
+- Toggling **Claude in Chrome** (`fcoeoabgfenejglbffodgkkbkcdhcgfn`) needs `force: true`. From the bridge it drops your own connection (you cannot re-enable it from there) - prefer `cdp.ts hands reload` which survives it.
 - Tell the user which extensions you disabled; re-enable them when done unless they want them off. `mayDisable: false` = policy-locked.
 - `set`, `eval` and `page` act with the user's full session. Say what you will write before writing. Never print secrets (API keys, tokens, cookies) from storage, pages or network bodies back in full - `page` bypasses Claude in Chrome's redaction filter, so use it only for data the task needs.
 - Logins and consents (`click` on account choosers, terms, cookie/consent dialogs) only for sites the user asked you to sign into / accept, with the account they named (ask if several are listed). Say what you accepted. Never type passwords or 2FA codes - if the chooser asks for one, hand over to the user.
@@ -99,4 +99,4 @@ node <skill-dir>/cdp.mjs upload <tab> <file..> [--click=<css | text=...>] [--tim
 ## Setup (once, by the user)
 
 - **Bridge:** `chrome://extensions` -> Developer mode -> **Load unpacked** -> `<skill-dir>/extension`. Id must be `ahpnamikcofnoeieghfbngknbcojihol`. Later updates: self-reload (see playbook) - the control tab keeps working; reload it only if `control-tab.js` changed. Only a bridge older than 0.3.1 (self-reload refused) needs the user's ↻ once.
-- **cdp.mjs:** "No DevToolsActivePort"/cannot connect -> user opens `chrome://inspect/#remote-debugging` and allows remote debugging (Chrome 144+), then clicks **Allow** when Chrome asks. `CHROME_USER_DATA` overrides the profile dir.
+- **cdp.ts:** "No DevToolsActivePort"/cannot connect -> user opens `chrome://inspect/#remote-debugging` and allows remote debugging (Chrome 144+), then clicks **Allow** when Chrome asks. `CHROME_USER_DATA` overrides the profile dir.

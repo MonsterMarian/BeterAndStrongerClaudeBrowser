@@ -1,0 +1,6 @@
+{
+  // Tests drive mocks and raw CDP payloads: checked, but without strict (implicit any / null checks off).
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "strict": false },
+  "include": ["**/*.ts"]
+}

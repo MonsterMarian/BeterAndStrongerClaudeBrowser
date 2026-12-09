@@ -1,0 +1,16 @@
+{
+  // Type check only: Node runs the .ts files directly (type stripping), scripts/build.ts strips the extension to .js.
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "nodenext",
+    "lib": ["esnext", "dom"],
+    "types": ["node", "chrome"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
+  },
+  "include": ["skills/**/*.ts", "src/**/*.ts", "hooks/**/*.ts", "scripts/**/*.ts"]
+}
