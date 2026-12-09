@@ -1,6 +1,6 @@
 # AgentMEMORY
 
-Aktualizováno: 2026-12-09 15:18
+Aktualizováno: 2026-12-09 15:44
 
 ## Cíl repa
 Claude Code plugin `never-give-up`: když Claude nemá přístup/nástroj, má si ho naprogramovat a použít, ne to vzdát.
@@ -21,7 +21,8 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Ověřeno naostro `claude -p --plugin-dir`: skilly načtené, hook po `command not found` doručil připomínku.
 
 ## Rozpracováno
-- Test pluginu: získání API klíčů 18 free LLM providerů do free-llm-rotator/keys.yaml (zpráva docs/test-2026-12-09-api-keys.md).
+- Test klíčů hotov (zpráva docs/test-2026-12-09-api-keys.md): 11/18 uloženo, 5 funguje zdarma. Čeká na uživatele: GitHub (jiný účet + 2FA), NVIDIA (hCaptcha), Hugging Face (heslo + e-mail), Fireworks (SMS).
+- Neobjasněno: jednou vzniklo druhé skryté okno místo navigace v existujícím.
 
 ## Další kroky
 - Změny hooků/skillů platí od další session nebo po `/reload-plugins`; nástroje v `tools/` hned. Po zvýšení verze `claude plugin update never-give-up@never-give-up`.
@@ -53,3 +54,4 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - 2026-12-09 14:40 — peer: pracuj skrytě → `cdp.ts hidden/show/hide` (okno mimo obrazovku), shot už nefokusuje kartu, e2e test.
 - 2026-12-09 14:52 — uživatel klikal Allow 5×, testovací session zastavena → cdp.ts sdílí jedno spojení přes proces na pozadí (serve/stop), e2e OK.
 - 2026-12-09 15:18 — test klíčů naostro (skrytě, účet slashunderscore): Gemini, Groq, OpenRouter, Mistral, SambaNova uloženy; oprava pádu fetch, rAF ve skrytém okně, nový tools/web.ts.
+- 2026-12-09 15:44 — test klíčů dokončen: Cloudflare, Cohere, DeepInfra, Novita, Hyperbolic uloženy, zpráva docs/test-2026-12-09-api-keys.md.
