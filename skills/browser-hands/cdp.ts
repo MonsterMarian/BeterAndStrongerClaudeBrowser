@@ -24,7 +24,7 @@
 //   node cdp.ts type <tab> '<text>' [--into=<css | text=...>]   type text (trusted) into the focused element, or click --into first
 //   node cdp.ts serve | stop                        the background connection every call reuses (started on demand) / end it
 import { readFileSync, writeFileSync, existsSync, rmSync, openSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { randomBytes, createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { join, resolve as resolvePath } from 'node:path';
@@ -71,8 +71,14 @@ async function daemonConn(userData: string): Promise<Conn | null> {
   let d: Daemon;
   const file = daemonFile(userData);
   try { d = JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
-  const base = `http://127.0.0.1:${d.port}`, headers = { 'x-token': d.token, 'content-type': 'application/json' };
-  const ask = async (path: string, init: RequestInit = {}) => (await fetch(base + path, { headers, ...init })).json() as Promise<Json>;
+  // node:http without keep-alive, not fetch: fetch's pooled sockets crash Node 24 on Windows at exit (UV_HANDLE_CLOSING assertion).
+  const ask = (path: string, { method = 'GET', body, signal }: { method?: string; body?: string; signal?: AbortSignal } = {}) => new Promise<Json>((ok, fail) => {
+    const req = httpRequest({ host: '127.0.0.1', port: d.port, path, method, agent: false, signal, headers: { 'x-token': d.token, 'content-type': 'application/json' } }, (res) => {
+      let data = '';
+      res.setEncoding('utf8').on('data', (ch) => { data += ch; }).on('end', () => { try { ok(JSON.parse(data)); } catch { fail(new Error(`background connection answered ${res.statusCode}`)); } });
+    });
+    req.on('error', fail).end(body);
+  });
   let seq: number;
   try { ({ seq } = await ask('/events?after=-1')); } catch { rmSync(file, { force: true }); return null; } // stale file
   const listeners = new Set<(m: Msg) => void>(), stop = new AbortController();
@@ -131,7 +137,8 @@ export async function serve(userData: string = USER_DATA) {
   const c = await connectDirect(userData, () => { rmSync(file, { force: true }); process.exit(0); });
   const buf: { seq: number; m: Msg }[] = [], waiters = new Set<() => void>();
   let seq = 0, last = Date.now();
-  c.on((m) => { buf.push({ seq: ++seq, m }); if (buf.length > 5000) buf.shift(); waiters.forEach((w) => w()); waiters.clear(); });
+  c.on((m) => {
+    buf.push({ seq: ++seq, m }); if (buf.length > 5000) buf.shift(); waiters.forEach((w) => w()); waiters.clear(); });
   const token = randomBytes(24).toString('hex');
   const srv = createServer(async (req, res) => {
     const reply = (o: object) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
@@ -450,7 +457,29 @@ export async function hidden(c: Conn, url: string, { fresh = false }: { fresh?: 
     ({ targetId: id } = await c.send('Target.createTarget', { url, newWindow: true, background: true, ...OFF }));
     writeFileSync(HIDDEN_STATE, JSON.stringify({ targetId: id }));
   }
-  return { ...(await place(c, id!, false)), url };
+  const r = await place(c, id!, false);
+  return { ...r, url, rendering: await keepRendering(c, id!) };
+}
+
+// An off-screen window is "occluded": Chrome stops painting it (a screencast does not help), so
+// requestAnimationFrame never fires and React/streaming pages hang half-loaded. While the page is hidden,
+// requestAnimationFrame falls back to a timer. The session stays open on the shared background connection,
+// so the script is injected into every page the window loads; a direct connection ends it on exit.
+export const RAF_SHIM = `(() => { if (window.__bhRaf) return; window.__bhRaf = 1;
+  const raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window);
+  window.requestAnimationFrame = (cb) => document.visibilityState === 'hidden' ? -setTimeout(() => cb(performance.now()), 16) : raf(cb);
+  window.cancelAnimationFrame = (id) => id < 0 ? clearTimeout(-id) : caf(id); })()`;
+async function keepRendering(c: Conn, targetId: string): Promise<boolean> {
+  let st: { targetId?: string; renderSession?: string } = {};
+  try { st = JSON.parse(readFileSync(HIDDEN_STATE, 'utf8')); } catch { /* none */ }
+  if (st.targetId === targetId && st.renderSession && await c.send('Runtime.evaluate', { expression: '1' }, st.renderSession).then(() => true, () => false)) return true;
+  if (process.env.HANDS_DIRECT) return false;
+  const { sessionId } = await attachTo(c, targetId);
+  await c.send('Page.addScriptToEvaluateOnNewDocument', { source: RAF_SHIM }, sessionId);
+  await c.send('Runtime.evaluate', { expression: RAF_SHIM }, sessionId);
+  await c.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId);
+  writeFileSync(HIDDEN_STATE, JSON.stringify({ targetId, renderSession: sessionId }));
+  return true;
 }
 export const show = async (c: Conn, q: string) => {
   const r = await place(c, (await pageTarget(c, q)).targetId, true);

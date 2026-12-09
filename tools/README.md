@@ -12,3 +12,4 @@ Part of the `never-give-up` plugin. When Claude lacks a tool, it writes one here
 | Tool | What it does |
 |---|---|
 | `save-secret.ts` | Reads a secret (API key, token) from a browser tab via CDP and writes it into a config file in place of a placeholder inside a given block (e.g. `--after='id: groq'`), printing only `prefix…last4`. |
+| `web.ts` | Drives a tab (also the hidden window) with DOM events and masks long tokens in all output: `read` (url, dialog, body, controls), `press` (button by text, pointer events for Radix/Base UI), `fill` (native setter for React), `copy` (catches what a Copy-key button writes to the clipboard into `window.__copied` for `save-secret.ts`), `google` (pick account / press Continue on consent). |

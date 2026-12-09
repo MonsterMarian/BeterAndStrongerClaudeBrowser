@@ -1,6 +1,6 @@
 # AgentMEMORY
 
-Aktualizováno: 2026-12-09 14:52
+Aktualizováno: 2026-12-09 15:18
 
 ## Cíl repa
 Claude Code plugin `never-give-up`: když Claude nemá přístup/nástroj, má si ho naprogramovat a použít, ne to vzdát.
@@ -38,6 +38,10 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Past: `import.meta.main` nepoužívat (není v Node 22.18) – entry se pozná přes `pathToFileURL(process.argv[1])`.
 - Skrytý režim (`cdp.ts hidden/show/hide`): okno MIMO OBRAZOVKU, ne minimalizované – Chrome 157 na Windows minimalizované okno kreslí jen občas (captureScreenshot timeout), `Target.createTarget {hidden:true}` vůbec. Ověřeno sondou v headed Chrome s dočasným profilem.
 - Vlastní nástroje Clauda patří do pluginu `tools/` (index v `tools/README.md`), hook je vypisuje v připomínce. Repo je veřejné → osobní/licencovaný kód (např. TradingView) jen do `tools/local/`.
+- Past: okno mimo obrazovku je pro Chrome „occluded“ → nekreslí, requestAnimationFrame nefiruje a React/streaming stránky (SambaNova) se zaseknou; screencast nepomůže. Řešení: `hidden` vloží (session drží sdílené spojení) náhradu rAF přes setTimeout, jen když je stránka skrytá, + focus emulaci.
+- Past: `fetch` v CLI na Windows/Node 24 padá při ukončení (UV_HANDLE_CLOSING assertion) → klient sdíleného spojení používá node:http bez keep-alive.
+- Past: restart sdíleného spojení (`cdp.ts stop`) = nový Allow v Chrome; nerestartovat zbytečně.
+- Mnoho webů ukáže nový klíč maskovaně → `tools/web.ts copy` chytí, co tlačítko Copy zapíše do schránky.
 - Instalace z GitHubu = kopie v cache, kterou update přepíše → nástroje by se ztratily; proto instalace z klonu. Hook to pozná podle chybějícího `.git`.
 
 ## Log
@@ -48,3 +52,4 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - 2026-12-09 14:33 — test pluginu na API klíčích: Claude in Chrome nepřipojený → cdp.ts open/shot/type (práce bez Claude in Chrome), tools/save-secret.ts (klíč ze stránky rovnou do configu, maskovaně).
 - 2026-12-09 14:40 — peer: pracuj skrytě → `cdp.ts hidden/show/hide` (okno mimo obrazovku), shot už nefokusuje kartu, e2e test.
 - 2026-12-09 14:52 — uživatel klikal Allow 5×, testovací session zastavena → cdp.ts sdílí jedno spojení přes proces na pozadí (serve/stop), e2e OK.
+- 2026-12-09 15:18 — test klíčů naostro (skrytě, účet slashunderscore): Gemini, Groq, OpenRouter, Mistral, SambaNova uloženy; oprava pádu fetch, rAF ve skrytém okně, nový tools/web.ts.
