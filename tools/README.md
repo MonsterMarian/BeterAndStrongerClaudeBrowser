@@ -11,3 +11,4 @@ Part of the `never-give-up` plugin. When Claude lacks a tool, it writes one here
 
 | Tool | What it does |
 |---|---|
+| `save-secret.ts` | Reads a secret (API key, token) from a browser tab via CDP and writes it into a config file in place of a placeholder inside a given block (e.g. `--after='id: groq'`), printing only `prefix…last4`. |

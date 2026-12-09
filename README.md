@@ -86,6 +86,9 @@ node skills/browser-hands/cdp.ts page <tab> '<js>'              # run JS in a pa
 node skills/browser-hands/cdp.ts net <tab> [s] [--reload] [--bodies=<regex>]
 node skills/browser-hands/cdp.ts recover <tab>
 node skills/browser-hands/cdp.ts upload <tab> <file..> [--click=<css>]
+node skills/browser-hands/cdp.ts open <url>                          # new tab, no bridge/Claude in Chrome needed
+node skills/browser-hands/cdp.ts shot <tab> <file.png>               # screenshot
+node skills/browser-hands/cdp.ts type <tab> '<text>' [--into=<css>]  # trusted typing
 ```
 
 Every call times out after 30 s (`HANDS_TIMEOUT`).

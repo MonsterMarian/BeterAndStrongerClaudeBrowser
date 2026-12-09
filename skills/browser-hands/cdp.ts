@@ -17,7 +17,10 @@
 //   node cdp.ts recover <tab>                       frozen tab: reopen same URL, close the stuck one
 //   node cdp.ts click <tab> '<css | text=...>'      real (trusted) click: Google account chooser, "I agree" checkboxes/buttons
 //   node cdp.ts upload <tab> <file..> [--click=<css | text=...>] [--timeout=30]   answer the next file-chooser dialog with files
-import { readFileSync, existsSync } from 'node:fs';
+//   node cdp.ts open <url>                          open a foreground tab (works without the bridge and Claude in Chrome)
+//   node cdp.ts shot <tab> <file.png>               screenshot of the visible part of a tab
+//   node cdp.ts type <tab> '<text>' [--into=<css | text=...>]   type text (trusted) into the focused element, or click --into first
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve as resolvePath } from 'node:path';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -294,6 +297,35 @@ export async function upload(c: Conn, q: string, files: string[], { click, timeo
   }
 }
 
+export async function open(c: Conn, url: string) {
+  if (!url) throw new Error('missing <url>');
+  const { targetId } = await c.send('Target.createTarget', { url });
+  return { targetId: targetId as string, url };
+}
+
+// Screenshots while Claude in Chrome is down; the tab is brought to front first (a background tab paints nothing).
+export async function shot(c: Conn, q: string, file: string) {
+  if (!file) throw new Error('missing <file.png>');
+  const t = await pageTarget(c, q);
+  await c.send('Target.activateTarget', { targetId: t.targetId });
+  const { sessionId } = await attachTo(c, t.targetId);
+  try {
+    const { data } = await c.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+    writeFileSync(file, Buffer.from(data, 'base64'));
+    return { file: resolvePath(file), url: t.url };
+  } finally { await c.send('Target.detachFromTarget', { sessionId }).catch(() => {}); }
+}
+
+// insertText fires real input events, so React/Vue fields see the value (setting .value from JS often does not stick).
+export async function type(c: Conn, q: string, text: string, { into }: { into?: string } = {}) {
+  const { sessionId } = await attachTo(c, (await pageTarget(c, q)).targetId);
+  try {
+    const clicked = into ? await clickIn(c, sessionId, into) : undefined;
+    await c.send('Input.insertText', { text }, sessionId);
+    return { typed: text.length, into: clicked };
+  } finally { await c.send('Target.detachFromTarget', { sessionId }).catch(() => {}); }
+}
+
 async function main(argv: string[]) {
   const flags: Record<string, string | true> = Object.fromEntries(argv.filter((a) => a.startsWith('--')).map((a) => { const [k, ...v] = a.slice(2).split('='); return [k, v.length ? v.join('=') : true]; }));
   const [cmd, a1, ...rest] = argv.filter((a) => !a.startsWith('--'));
@@ -315,6 +347,9 @@ async function main(argv: string[]) {
     recover: (c) => recover(c, a1),
     click: (c) => click(c, a1, rest.join(' ')),
     upload: (c) => upload(c, a1, rest, { click: str(flags.click), timeout: Number(flags.timeout || 30) }),
+    open: (c) => open(c, a1),
+    shot: (c) => shot(c, a1, rest[0]),
+    type: (c) => type(c, a1, rest.join(' '), { into: str(flags.into) }),
   };
   if (!cmds[cmd]) { console.error(`unknown command "${cmd}"\n${usage}`); process.exit(2); }
   const c = await connect();

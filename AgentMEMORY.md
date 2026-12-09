@@ -1,6 +1,6 @@
 # AgentMEMORY
 
-Aktualizováno: 2026-12-09 14:25
+Aktualizováno: 2026-12-09 14:33
 
 ## Cíl repa
 Claude Code plugin `never-give-up`: když Claude nemá přístup/nástroj, má si ho naprogramovat a použít, ne to vzdát.
@@ -10,7 +10,7 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 ## Stav a jak spustit
 - Vše v TypeScriptu, Node 24 (min. 22.18) spouští `.ts` přímo (type stripping) – žádný build pro CLI/hooky/testy.
 - Rozšíření: zdroj `src/extension/*.ts` → `npm run build` (node:module stripTypeScriptTypes) → `skills/browser-hands/extension/*.js` (commitovat; test hlídá čerstvost).
-- `npm install` (jen typescript + typy), `npm run typecheck`, `npm test` (= `node --test`, najde všechny `*.test.ts` vč. `tools/`; 17 testů), `npm run test:e2e` (headless Chrome, potřebuje síť na example.com a slashunderscore.com, ~1 min).
+- `npm install` (jen typescript + typy), `npm run typecheck`, `npm test` (= `node --test`, najde všechny `*.test.ts` vč. `tools/`; 19 testů), `npm run test:e2e` (headless Chrome, potřebuje síť na example.com a slashunderscore.com, ~1 min).
 - Plugin: `claude plugin validate .`; lokálně `claude --plugin-dir <repo>`; instalace `/plugin install never-give-up --marketplace MonsterMarian/BeterAndStrongerClaudeBrowser`.
 
 ## Hotovo
@@ -21,7 +21,7 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Ověřeno naostro `claude -p --plugin-dir`: skilly načtené, hook po `command not found` doručil připomínku.
 
 ## Rozpracováno
-- Nic.
+- Test pluginu: získání API klíčů 18 free LLM providerů do free-llm-rotator/keys.yaml (zpráva docs/test-2026-12-09-api-keys.md).
 
 ## Další kroky
 - Změny hooků/skillů platí od další session nebo po `/reload-plugins`; nástroje v `tools/` hned. Po zvýšení verze `claude plugin update never-give-up@never-give-up`.
@@ -43,3 +43,4 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - 2026-12-09 14:18 — „nainstaluj“ → marketplace z GitHubu + plugin nainstalován (user scope), ověřeno.
 - 2026-12-09 14:23 — „přidej MIT LICENSE, nástroj ať je součástí pluginu a Claude ho může měnit“ → LICENSE, tools/ v pluginu, instalace z lokálního klonu, hook/skill/README upraveny, v0.7.0.
 - 2026-12-09 14:25 — Stop hook falešně zablokoval citaci „nemám přístup“ → detekce vzdání ignoruje citace a kód, test přidán.
+- 2026-12-09 14:33 — test pluginu na API klíčích: Claude in Chrome nepřipojený → cdp.ts open/shot/type (práce bez Claude in Chrome), tools/save-secret.ts (klíč ze stránky rovnou do configu, maskovaně).

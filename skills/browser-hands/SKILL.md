@@ -16,7 +16,7 @@ Two tools, same skill dir (`<skill-dir>` = folder of this file):
 |---|---|
 | Bridge says `unknown cmd`, or its files changed (repo update) | self-reload it yourself: `H('reload', {id: 'ahpnamikcofnoeieghfbngknbcojihol'})`, wait ~2.5 s, poll `ping` until it answers with the new version. **Never ask the user to reload the bridge** |
 | You edited an extension's code (content script, worker) | bridge `reload` it, then `refresh` the affected tabs - never ask the user to click ↻ in chrome://extensions (except for `manifest.json` changes) |
-| "Browser extension is not connected" / tabs_context hangs | `node <skill-dir>/cdp.ts hands reload '{"id":"fcoeoabgfenejglbffodgkkbkcdhcgfn","force":true}'`, wait ~3 s, retry `tabs_context_mcp`. Still down (wrong account, multiple browsers) -> tell the user. Meanwhile `cdp.ts` still works for reading pages/network |
+| "Browser extension is not connected" / tabs_context hangs | `node <skill-dir>/cdp.ts hands reload '{"id":"fcoeoabgfenejglbffodgkkbkcdhcgfn","force":true}'`, wait ~3 s, retry `tabs_context_mcp`. Still down (wrong account, multiple browsers) -> tell the user. Meanwhile `cdp.ts` still works for reading pages/network. Can't wait for it: drive Chrome with `cdp.ts` alone - `open`, `shot` (+ Read the png), `click`, `type`, `page` |
 | "renderer may be frozen" / JS or screenshot timeouts | bridge `recover {tabId}` (keeps position + tab group). If the bridge is unreachable: `cdp.ts recover <tab>`. If afterwards `tabs_context_mcp` says the group no longer exists: `tabs_context_mcp {createIfEmpty: true}`, open the control tab there, `adopt` the recovered tab (seen live when the recovered tab was mid-screenshot) |
 | "no tab group of its own" / "not in the same group" / need a user's existing tab | bridge `tabs` to find it, then `adopt {tabId}` pulls it into your group |
 | Upload button opens the OS file dialog | `cdp.ts upload <tab> <file..> --click=<css>`; or run it in background without `--click` and click the button with `computer` |
@@ -76,6 +76,9 @@ node <skill-dir>/cdp.ts net <tab> [s] [--reload] [--bodies=<url regex>]
 node <skill-dir>/cdp.ts recover <tab>
 node <skill-dir>/cdp.ts click <tab> '<css | text=...>'     # trusted click (top document only, no iframes)
 node <skill-dir>/cdp.ts upload <tab> <file..> [--click=<css | text=...>] [--timeout=30]
+node <skill-dir>/cdp.ts open <url>                          # open a tab (no bridge, no Claude in Chrome)
+node <skill-dir>/cdp.ts shot <tab> <file.png>               # screenshot, then Read the png
+node <skill-dir>/cdp.ts type <tab> '<text>' [--into=<css | text=...>]  # trusted typing (React fields)
 ```
 
 - `<ext>` = extension id (from bridge `list`/`hands list`); `<tab>` = targetId or unique URL/title substring (CDP targetIds are not Claude in Chrome tab ids).

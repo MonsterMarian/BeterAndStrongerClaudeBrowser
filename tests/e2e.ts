@@ -3,8 +3,8 @@
 // Usage: node tests/e2e.ts [path-to-chrome]   (needs network access to example.com)
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
-import { connect, targets, getStorage, setStorage, logs, evaluate, hands, tabs, evalPage, net, recover, upload, click, uninstall } from '../skills/browser-hands/cdp.ts';
+import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { connect, targets, getStorage, setStorage, logs, evaluate, hands, tabs, evalPage, net, recover, upload, click, uninstall, open, type, shot } from '../skills/browser-hands/cdp.ts';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
@@ -210,6 +210,16 @@ try {
     await assert.rejects(click(c, cp, 'text=Next'), /ambiguous/);
     await assert.rejects(click(c, cp, '#nope'), /no element matches/);
     console.log('cdp OK: click (trusted, text=, ambiguity)');
+
+    // open + type (into a framework-style field) + shot
+    const { targetId: tp } = await open(c, 'data:text/html,' + encodeURIComponent('<title>typepage</title><input id=k oninput="document.title=this.value">'));
+    while (!(await tabs(c)).some((t) => t.title === 'typepage')) await new Promise((r) => setTimeout(r, 100));
+    await type(c, tp, 'my-key-name', { into: '#k' });
+    assert.equal(await evalPage(c, tp, 'document.title'), 'my-key-name');
+    const png = join(tmpdir(), 'hands-shot.png');
+    await shot(c, tp, png);
+    assert.equal(readFileSync(png).subarray(1, 4).toString(), 'PNG');
+    console.log('cdp OK: open, type, shot');
 
     // uninstall: no-worker extension (temp tab route) and one with a worker; guards
     await assert.rejects(uninstall(c, BRIDGE_ID), /refusing/);
