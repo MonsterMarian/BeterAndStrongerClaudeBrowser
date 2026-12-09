@@ -20,7 +20,8 @@ test('missing capability vs. a decision', () => {
 test('giving up, in English and Czech', () => {
   for (const t of ["I can't open chrome://extensions from here.", 'Bohužel to nelze, nemám přístup k té stránce.', 'Tohle nemůžu udělat.', "You'll need to click Allow yourself.", 'Musíte to nastavit ručně.'])
     assert.ok(gaveUp(t), t);
-  for (const t of ['Hotovo, testy prošly.', 'Done: the bridge reloads itself.', 'Neleze mi to do hlavy', 'The user denied the push, so I cannot push.'])
+  for (const t of ['Hotovo, testy prošly.', 'Done: the bridge reloads itself.', 'Neleze mi to do hlavy', 'The user denied the push, so I cannot push.',
+    `Hook reaguje na „nemám přístup“ a "I can't" jen mimo citace.`, 'Spusť `nelze-test.ts`.', '```\nI cannot\n```'])
     assert.equal(gaveUp(t), null, t);
 });
 

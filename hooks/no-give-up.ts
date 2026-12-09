@@ -24,7 +24,12 @@ const GAVE_UP = [
 ];
 
 export const noAccess = (text: string) => NO_ACCESS.test(text) && !DECIDED.test(text);
-export const gaveUp = (text: string) => (DECIDED.test(text) ? null : GAVE_UP.map((re) => text.match(re)?.[0].trim()).find(Boolean) ?? null);
+// Quoted phrases and code are Claude describing or citing words (e.g. explaining this hook), not Claude giving up.
+const QUOTED = /```[\s\S]*?```|`[^`\n]*`|„[^“\n]*“|“[^”\n]*”|"[^"\n]*"|«[^»\n]*»/g;
+export const gaveUp = (text: string) => {
+  const own = text.replace(QUOTED, ' ');
+  return DECIDED.test(own) ? null : GAVE_UP.map((re) => own.match(re)?.[0].trim()).find(Boolean) ?? null;
+};
 
 // tools/*.ts (public, committed) + tools/local/*.ts (private, gitignored)
 function selfTools(): string[] {
