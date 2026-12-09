@@ -1,6 +1,6 @@
 # AgentMEMORY
 
-Aktualizováno: 2026-12-09 14:33
+Aktualizováno: 2026-12-09 14:40
 
 ## Cíl repa
 Claude Code plugin `never-give-up`: když Claude nemá přístup/nástroj, má si ho naprogramovat a použít, ne to vzdát.
@@ -35,6 +35,7 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Stop hook ignoruje text v uvozovkách a kódu (regex QUOTED): první živý test dal falešný poplach, když Claude jen citoval „nemám přístup“ při popisu hooku.
 - Past: `import()` absolutní Windows cesty v Node chce `file:///C:/...` URL, ne `C:\...`.
 - Past: `import.meta.main` nepoužívat (není v Node 22.18) – entry se pozná přes `pathToFileURL(process.argv[1])`.
+- Skrytý režim (`cdp.ts hidden/show/hide`): okno MIMO OBRAZOVKU, ne minimalizované – Chrome 157 na Windows minimalizované okno kreslí jen občas (captureScreenshot timeout), `Target.createTarget {hidden:true}` vůbec. Ověřeno sondou v headed Chrome s dočasným profilem.
 - Vlastní nástroje Clauda patří do pluginu `tools/` (index v `tools/README.md`), hook je vypisuje v připomínce. Repo je veřejné → osobní/licencovaný kód (např. TradingView) jen do `tools/local/`.
 - Instalace z GitHubu = kopie v cache, kterou update přepíše → nástroje by se ztratily; proto instalace z klonu. Hook to pozná podle chybějícího `.git`.
 
@@ -44,3 +45,4 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - 2026-12-09 14:23 — „přidej MIT LICENSE, nástroj ať je součástí pluginu a Claude ho může měnit“ → LICENSE, tools/ v pluginu, instalace z lokálního klonu, hook/skill/README upraveny, v0.7.0.
 - 2026-12-09 14:25 — Stop hook falešně zablokoval citaci „nemám přístup“ → detekce vzdání ignoruje citace a kód, test přidán.
 - 2026-12-09 14:33 — test pluginu na API klíčích: Claude in Chrome nepřipojený → cdp.ts open/shot/type (práce bez Claude in Chrome), tools/save-secret.ts (klíč ze stránky rovnou do configu, maskovaně).
+- 2026-12-09 14:40 — peer: pracuj skrytě → `cdp.ts hidden/show/hide` (okno mimo obrazovku), shot už nefokusuje kartu, e2e test.

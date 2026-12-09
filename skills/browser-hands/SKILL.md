@@ -77,7 +77,9 @@ node <skill-dir>/cdp.ts recover <tab>
 node <skill-dir>/cdp.ts click <tab> '<css | text=...>'     # trusted click (top document only, no iframes)
 node <skill-dir>/cdp.ts upload <tab> <file..> [--click=<css | text=...>] [--timeout=30]
 node <skill-dir>/cdp.ts open <url>                          # open a tab (no bridge, no Claude in Chrome)
-node <skill-dir>/cdp.ts shot <tab> <file.png>               # screenshot, then Read the png
+node <skill-dir>/cdp.ts shot <tab> <file.png>               # screenshot (no focus change), then Read the png
+node <skill-dir>/cdp.ts hidden <url> [--new]                # hidden tab: own off-screen window, user's profile + sign-ins
+node <skill-dir>/cdp.ts show <tab> / hide <tab>             # move its window on screen (user types 2FA) / back off
 node <skill-dir>/cdp.ts type <tab> '<text>' [--into=<css | text=...>]  # trusted typing (React fields)
 ```
 
@@ -103,3 +105,7 @@ node <skill-dir>/cdp.ts type <tab> '<text>' [--into=<css | text=...>]  # trusted
 
 - **Bridge:** `chrome://extensions` -> Developer mode -> **Load unpacked** -> `<skill-dir>/extension`. Id must be `ahpnamikcofnoeieghfbngknbcojihol`. Later updates: self-reload (see playbook) - the control tab keeps working; reload it only if `control-tab.js` changed. Only a bridge older than 0.3.1 (self-reload refused) needs the user's ↻ once.
 - **cdp.ts:** "No DevToolsActivePort"/cannot connect -> user opens `chrome://inspect/#remote-debugging` and allows remote debugging (Chrome 144+), then clicks **Allow** when Chrome asks. `CHROME_USER_DATA` overrides the profile dir.
+
+## Hidden mode (user doesn't want to watch)
+
+`cdp.ts hidden <url>` opens one window of the user's own profile (their Google sign-ins work) parked off-screen; later calls navigate that same tab (`--new` = another window). Work there only with `cdp.ts` (`page`, `click`, `type`, `upload`, `net`, `shot` + Read the png) - Claude in Chrome's screenshots/`computer` need a visible tab. Off-screen, not minimized: Chrome on Windows paints minimized windows only sometimes, so `shot` would time out. Popups (e.g. a "Sign in with Google" popup) open as normal windows: `hide <popup>` them. When the user must act (password, 2FA, SMS/e-mail code, CAPTCHA): `show <tab>`, say what to do, then `hide <tab>`.

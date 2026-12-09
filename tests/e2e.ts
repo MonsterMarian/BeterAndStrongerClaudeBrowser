@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
-import { connect, targets, getStorage, setStorage, logs, evaluate, hands, tabs, evalPage, net, recover, upload, click, uninstall, open, type, shot } from '../skills/browser-hands/cdp.ts';
+import { connect, targets, getStorage, setStorage, logs, evaluate, hands, tabs, evalPage, net, recover, upload, click, uninstall, open, type, shot, hidden, show, hide } from '../skills/browser-hands/cdp.ts';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
@@ -220,6 +220,20 @@ try {
     await shot(c, tp, png);
     assert.equal(readFileSync(png).subarray(1, 4).toString(), 'PNG');
     console.log('cdp OK: open, type, shot');
+
+    // hidden window: parked off-screen, reused (navigated) on the next call, screenshot while hidden, show/hide
+    const h1 = await hidden(c, 'data:text/html,<title>hid1</title>hi', { fresh: true });
+    assert.equal(h1.visible, false);
+    const h2 = await hidden(c, 'data:text/html,<title>hid2</title>hi');
+    assert.equal(h2.targetId, h1.targetId);
+    for (let i = 0; (await evalPage(c, h1.targetId, 'document.title')) !== 'hid2'; i++) { assert.ok(i < 50, 'navigated'); await new Promise((r) => setTimeout(r, 100)); }
+    const winLeft = async () => (await cdp('Browser.getWindowBounds', { windowId: h1.windowId })).bounds.left;
+    assert.ok((await winLeft()) < -10000);
+    await shot(c, h1.targetId, png);
+    assert.ok((await winLeft()) < -10000, 'shot keeps it hidden');
+    await show(c, h1.targetId); assert.ok((await winLeft()) >= 0);
+    await hide(c, h1.targetId); assert.ok((await winLeft()) < -10000);
+    console.log('cdp OK: hidden window, show, hide');
 
     // uninstall: no-worker extension (temp tab route) and one with a worker; guards
     await assert.rejects(uninstall(c, BRIDGE_ID), /refusing/);

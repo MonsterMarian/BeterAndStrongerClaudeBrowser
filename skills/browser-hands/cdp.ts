@@ -18,11 +18,13 @@
 //   node cdp.ts click <tab> '<css | text=...>'      real (trusted) click: Google account chooser, "I agree" checkboxes/buttons
 //   node cdp.ts upload <tab> <file..> [--click=<css | text=...>] [--timeout=30]   answer the next file-chooser dialog with files
 //   node cdp.ts open <url>                          open a foreground tab (works without the bridge and Claude in Chrome)
-//   node cdp.ts shot <tab> <file.png>               screenshot of the visible part of a tab
+//   node cdp.ts shot <tab> <file.png>               screenshot of a tab (does not focus it, works in the hidden window)
+//   node cdp.ts hidden <url> [--new]                open/navigate the hidden tab: own off-screen window, user's profile + sign-ins
+//   node cdp.ts show <tab> | hide <tab>             move the window of a tab on / off screen (e.g. for the user to type a 2FA code)
 //   node cdp.ts type <tab> '<text>' [--into=<css | text=...>]   type text (trusted) into the focused element, or click --into first
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve as resolvePath } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
 const BRIDGE = 'ahpnamikcofnoeieghfbngknbcojihol';
@@ -303,11 +305,41 @@ export async function open(c: Conn, url: string) {
   return { targetId: targetId as string, url };
 }
 
-// Screenshots while Claude in Chrome is down; the tab is brought to front first (a background tab paints nothing).
+// Work out of the user's sight, in their own profile (their sign-ins): one window parked off-screen, remembered in a temp file.
+// Off-screen, not minimized: Chrome 157 on Windows paints a minimized window only now and then (screenshots time out),
+// an off-screen normal window always. Without --new the remembered hidden tab is navigated; a new one is made if it is gone.
+const HIDDEN_STATE = join(tmpdir(), 'browser-hands-hidden.json');
+const OFF = { left: -20000, top: -20000, width: 1280, height: 900 }, ON = { left: 80, top: 60, width: 1280, height: 900 };
+const place = async (c: Conn, targetId: string, visible: boolean) => {
+  const { windowId } = await c.send('Browser.getWindowForTarget', { targetId });
+  await c.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }); // bounds can't change while minimized
+  await c.send('Browser.setWindowBounds', { windowId, bounds: visible ? ON : OFF });
+  return { targetId, windowId: windowId as number, visible };
+};
+export async function hidden(c: Conn, url: string, { fresh = false }: { fresh?: boolean } = {}) {
+  if (!url) throw new Error('missing <url>');
+  let id: string | undefined;
+  try { id = JSON.parse(readFileSync(HIDDEN_STATE, 'utf8')).targetId; } catch { /* first use */ }
+  if (!fresh && id && (await tabs(c)).some((t) => t.targetId === id)) {
+    const { sessionId } = await attachTo(c, id);
+    try { await c.send('Page.navigate', { url }, sessionId); } finally { await c.send('Target.detachFromTarget', { sessionId }).catch(() => {}); }
+  } else {
+    ({ targetId: id } = await c.send('Target.createTarget', { url, newWindow: true, background: true, ...OFF }));
+    writeFileSync(HIDDEN_STATE, JSON.stringify({ targetId: id }));
+  }
+  return { ...(await place(c, id!, false)), url };
+}
+export const show = async (c: Conn, q: string) => {
+  const r = await place(c, (await pageTarget(c, q)).targetId, true);
+  await c.send('Target.activateTarget', { targetId: r.targetId });
+  return r;
+};
+export const hide = async (c: Conn, q: string) => place(c, (await pageTarget(c, q)).targetId, false);
+
+// Screenshot without focusing the tab, so a hidden window stays hidden.
 export async function shot(c: Conn, q: string, file: string) {
   if (!file) throw new Error('missing <file.png>');
   const t = await pageTarget(c, q);
-  await c.send('Target.activateTarget', { targetId: t.targetId });
   const { sessionId } = await attachTo(c, t.targetId);
   try {
     const { data } = await c.send('Page.captureScreenshot', { format: 'png' }, sessionId);
@@ -349,6 +381,9 @@ async function main(argv: string[]) {
     upload: (c) => upload(c, a1, rest, { click: str(flags.click), timeout: Number(flags.timeout || 30) }),
     open: (c) => open(c, a1),
     shot: (c) => shot(c, a1, rest[0]),
+    hidden: (c) => hidden(c, a1, { fresh: !!flags.new }),
+    show: (c) => show(c, a1),
+    hide: (c) => hide(c, a1),
     type: (c) => type(c, a1, rest.join(' '), { into: str(flags.into) }),
   };
   if (!cmds[cmd]) { console.error(`unknown command "${cmd}"\n${usage}`); process.exit(2); }
