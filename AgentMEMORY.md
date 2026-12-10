@@ -1,6 +1,6 @@
 # AgentMEMORY
 
-Aktualizováno: 2026-12-10 15:09
+Aktualizováno: 2026-12-10 15:14
 
 ## Cíl repa
 Claude Code plugin `never-give-up`: když Claude nemá přístup/nástroj, má si ho naprogramovat a použít, ne to vzdát.
@@ -21,6 +21,7 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Ověřeno naostro `claude -p --plugin-dir`: skilly načtené, hook po `command not found` doručil připomínku.
 
 ## Rozpracováno
+- 2026-12-10: bridge v Chrome uživatele NEBYL nainstalovaný (jen připnutý v Preferences) → uživatel ho musí jednou „Načíst rozbalené“ ze skills/browser-hands/extension; pak ověřit naostro `cdp.ts status` a `cdp.ts tabs`.
 - Test klíčů hotov (zpráva docs/test-2026-12-09-api-keys.md): 11/18 uloženo, 5 funguje zdarma. Čeká na uživatele: GitHub (jiný účet + 2FA), NVIDIA (hCaptcha), Hugging Face (heslo + e-mail), Fireworks (SMS).
 - Neobjasněno: jednou vzniklo druhé skryté okno místo navigace v existujícím.
 
@@ -29,7 +30,7 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Neověřeno: `claude plugin marketplace add ./relativní-cesta` z README (testováno jen s absolutní cestou).
 
 ## Rozhodnutí a poznámky
-- cdp.ts jede od 2026-12-10 přes bridge rozšíření 0.7.0 (`chrome.debugger`): daemon `serve` zapíše `extension/pair.json` (port + tajemství, gitignored), rozšíření se připojí WebSocketem (vzájemné HMAC ověření, Origin check) → žádný Allow dialog. Remote debugging (Allow 1×, pak drženo) jen pro volání DO cizích rozšíření (storage/set/logs/eval/uninstall – Chrome to rozšířením zakazuje, chyba „Cannot access a chrome-extension:// URL of different extension“) nebo když bridge chybí. `cdp.ts status` ukáže cestu; fallbacky jdou do logu daemonu (%TEMP%/browser-hands-cdp-<hash>.log).
+- cdp.ts jede od 2026-12-10 přes bridge rozšíření 0.7.0 (`chrome.debugger`): daemon `serve` zapíše `extension/pair.json` (port + tajemství, gitignored), rozšíření se připojí WebSocketem (vzájemné HMAC ověření, Origin check) → žádný Allow dialog. Složku bridge hledá v profilu (Local State → last_used profil → (Secure) Preferences extensions.settings.<id>.path) – funguje s jakoukoli kopií na jakémkoli PC. Bez bridge cdp.ts NEpadá na remote debugging (uživatel nechce překvapivý dialog), skončí s návodem k instalaci; HANDS_DIRECT=1 = vše přes remote debugging. Remote debugging (Allow 1×, pak drženo) jen pro volání DO cizích rozšíření (storage/set/logs/eval/uninstall – Chrome to rozšířením zakazuje). `cdp.ts status` ukáže cestu; fallbacky jdou do logu daemonu (%TEMP%/browser-hands-cdp-<hash>.log).
 - TS, ne Rust: rozšíření musí být JS, CLI je lepidlo kolem JSON/WebSocketu; Rust = kompilace + binárka na platformu bez přínosu.
 - Název `never-give-up` (ne `stronger-claude`): validátor varuje, že „claude“ v názvu vypadá jako plugin Anthropicu.
 - Hook příkaz `node -e "import(pathToFileURL(join(CLAUDE_PLUGIN_ROOT,...)))"` – funguje v cmd i Git Bash s Windows cestou (vzor z pluginu ponytail).
@@ -48,6 +49,7 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Instalace z GitHubu = kopie v cache, kterou update přepíše → nástroje by se ztratily; proto instalace z klonu. Hook to pozná podle chybějícího `.git`.
 
 ## Log
+- 2026-12-10 15:14 — „ať to na jiném PC funguje po přidání extension bez ptání, jako Claude browser“ → cdp.ts najde složku bridge z profilu Chrome, bez bridge žádný automatický remote debugging.
 - 2026-12-10 15:09 — „udělej variantu bez dotazu Chrome přes chrome.debugger v rozšíření“ → bridge 0.7.0 nese CDP pro cdp.ts (pair.json + WebSocket), e2e celý přes rozšíření OK; v Chrome uživatele zatím 0.6.0, živě neověřeno.
 - 2026-12-10 14:48 — „spojit plugin s Claude browserem nebo vyřešit dotaz Chrome na ladění“ → daemon cdp.ts bez idle timeoutu (Allow 1× za běh Chrome), skilly + hook: vestavěný prohlížeč jako první volba.
 - 2026-12-09 14:13 — „udělej z repa plugin, který Clauda nutí si chybějící nástroj naprogramovat; přepiš do TS/Rust“ → přepis do TS, plugin never-give-up (hooky + skill self-tooling), testy + živý test pluginu.

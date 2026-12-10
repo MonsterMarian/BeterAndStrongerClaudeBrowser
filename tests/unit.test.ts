@@ -155,3 +155,18 @@ test('websocket frames: masked client frames of every length class, split across
   wsReader((t) => out.push(t), () => {})(wsFrame(Buffer.from('z'.repeat(300)))); // unmasked server frame
   assert.equal(out[0].length, 300);
 });
+
+test('bridgeDir: finds the folder Chrome loaded the bridge from, in the last used profile', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { bridgeDir } = await import('../skills/browser-hands/cdp.ts');
+  const ud = mkdtempSync(join(tmpdir(), 'bd-')), id = 'ahpnamikcofnoeieghfbngknbcojihol';
+  mkdirSync(join(ud, 'Profile 2'));
+  writeFileSync(join(ud, 'Local State'), JSON.stringify({ profile: { last_used: 'Profile 2' } }));
+  assert.equal(bridgeDir(ud), null, 'not installed, not the default profile: no guess');
+  writeFileSync(join(ud, 'Profile 2', 'Preferences'), JSON.stringify({ extensions: { settings: { [id]: { path: join(ud, 'copy') } } } }));
+  assert.equal(bridgeDir(ud), join(ud, 'copy'));
+  writeFileSync(join(ud, 'Profile 2', 'Secure Preferences'), JSON.stringify({ extensions: { settings: { [id]: { path: `${id}\\0.7.0_0` } } } }));
+  assert.equal(bridgeDir(ud), join(ud, 'Profile 2', 'Extensions', `${id}\\0.7.0_0`));
+});

@@ -27,7 +27,7 @@ Edits in the clone take effect at the next session or after `/reload-plugins`. R
 Needs **Node 22.18+** (runs the `.ts` files directly, no build, no dependencies). For the browser part also:
 
 1. In `chrome://extensions`: Developer mode, Load unpacked, select `skills/browser-hands/extension` (in the plugin folder or your clone). The id is fixed: `ahpnamikcofnoeieghfbngknbcojihol`.
-2. That is all for `cdp.ts`: it drives Chrome through this extension (`chrome.debugger`), so Chrome never asks to Allow remote debugging. Only for reaching inside *other* extensions (`storage`, `set`, `logs`, `eval`, `uninstall`) enable remote debugging at `chrome://inspect/#remote-debugging` and click Allow once; `cdp.ts` keeps that connection.
+2. That is all for `cdp.ts`, on any PC: it finds the folder Chrome loaded the extension from and drives Chrome through it (`chrome.debugger`), so Chrome never asks to Allow remote debugging. Only for reaching inside *other* extensions (`storage`, `set`, `logs`, `eval`, `uninstall`) enable remote debugging at `chrome://inspect/#remote-debugging` and click Allow once; `cdp.ts` keeps that connection.
 
 In the Claude desktop app Claude uses its built-in browser pane first (no Chrome prompts) and reaches for your Chrome only for what needs it (extensions, `chrome://`, your Chrome sessions).
 

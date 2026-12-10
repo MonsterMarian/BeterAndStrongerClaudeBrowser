@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Browser Hands CDP CLI: hands for the user's real Chrome that work even when Claude in Chrome is stuck or disconnected.
 // TypeScript, run directly by Node 22.18+ (type stripping). Self-made tools can import it: connect, evalPage, click, ...
-// Talks to Chrome through the bridge extension (chrome.debugger, no prompt); for what that cannot do (inside other
-// extensions) it falls back to remote debugging (chrome://inspect/#remote-debugging, Chrome 144+, asks to Allow once).
+// Talks to Chrome through the bridge extension (chrome.debugger, no prompt). Only calls inside other extensions need remote
+// debugging (chrome://inspect/#remote-debugging, Chrome 144+, asks to Allow once); HANDS_DIRECT=1 uses it for everything.
 // <ext> = extension id; <tab> = page targetId or a unique URL/title substring.
 //
 //   node cdp.ts hands <cmd> ['<json args>']        bridge commands without Claude in Chrome (list, reload, recover, ...)
@@ -30,20 +30,35 @@ import { createServer, request as httpRequest } from 'node:http';
 import { randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { spawn } from 'node:child_process';
-import { join, resolve as resolvePath } from 'node:path';
+import { join, isAbsolute, resolve as resolvePath } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const BRIDGE = 'ahpnamikcofnoeieghfbngknbcojihol';
 const TIMEOUT = Number(process.env.HANDS_TIMEOUT || 30) * 1000;
-// The bridge extension reads pair.json from its own folder: point this at the folder Chrome loaded it from.
-const EXT_DIR = process.env.HANDS_EXT_DIR || fileURLToPath(new URL('./extension/', import.meta.url));
+const PLUGIN_EXT = fileURLToPath(new URL('./extension/', import.meta.url));
 const EXT_WAIT = Number(process.env.HANDS_EXT_WAIT || 40) * 1000; // its worker wakes at least every 30 s
 const USER_DATA = process.env.CHROME_USER_DATA || ({
   win32: join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'User Data'),
   darwin: join(homedir(), 'Library', 'Application Support', 'Google', 'Chrome'),
 } as Record<string, string>)[process.platform] || join(homedir(), '.config', 'google-chrome');
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+
+// The bridge reads pair.json from the folder Chrome loaded it from - any copy, on any PC. Chrome records that folder in
+// the profile (extensions.settings.<id>.path; absolute for Load unpacked). HANDS_EXT_DIR overrides (tests use a copy).
+export function bridgeDir(userData: string = USER_DATA): string | null {
+  if (process.env.HANDS_EXT_DIR) return process.env.HANDS_EXT_DIR;
+  let profile = 'Default';
+  try { profile = JSON.parse(readFileSync(join(userData, 'Local State'), 'utf8')).profile?.last_used || profile; } catch { /* default profile */ }
+  for (const f of ['Secure Preferences', 'Preferences']) {
+    try {
+      const path = JSON.parse(readFileSync(join(userData, profile, f), 'utf8')).extensions?.settings?.[BRIDGE]?.path;
+      if (path) return isAbsolute(path) ? path : join(userData, profile, 'Extensions', path);
+    } catch { /* not there */ }
+  }
+  return userData === USER_DATA ? PLUGIN_EXT : null; // just installed (Chrome writes its prefs a few seconds later): most likely this folder
+}
+const INSTALL = `Install the Claude Browser Hands extension once: chrome://extensions -> Developer mode -> Load unpacked -> ${PLUGIN_EXT}`;
 
 // The CDP protocol is large; only the shapes this CLI relies on are typed, payloads stay `any`.
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -247,6 +262,7 @@ export async function serve(userData: string = USER_DATA) {
     const owner = sessionId ?? (method === 'Target.detachFromTarget' ? params.sessionId : undefined);
     if (!(owner && viaDirect.has(owner))) {
       const x = link.conn ?? (link.ever ? await wait(EXT_WAIT) : null);
+      if (!x && !process.env.HANDS_DIRECT) throw new Error(`the Claude Browser Hands extension is not connected (reloaded? it reconnects within ~30 s). ${INSTALL}`);
       if (x) {
         try { return await x.send(method, params, sessionId); } catch (e) {
           if (!(e as { fallback?: boolean }).fallback) throw e;
@@ -254,7 +270,10 @@ export async function serve(userData: string = USER_DATA) {
         }
       }
     }
-    const r = await (await getDirect()).send(method, params, sessionId);
+    const d = await getDirect().catch((e) => {
+      throw new Error(`${method} needs remote debugging (Chrome lets no extension reach inside another extension): ${e.message}`);
+    });
+    const r = await d.send(method, params, sessionId);
     if (method === 'Target.attachToTarget') viaDirect.add(r.sessionId);
     return r;
   };
@@ -279,15 +298,17 @@ export async function serve(userData: string = USER_DATA) {
   await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
   const { port } = srv.address() as { port: number };
 
-  // Pair with the bridge: only for the profile whose Chrome loaded EXT_DIR (tests point HANDS_EXT_DIR at their own copy).
-  if (!process.env.HANDS_DIRECT && (process.env.HANDS_EXT_DIR || userData === USER_DATA) && existsSync(join(EXT_DIR, 'manifest.json'))) {
-    writeFileSync(join(EXT_DIR, 'pair.json'), JSON.stringify({ port, token: secret }), { mode: 0o600 });
-    if (!(await wait(EXT_WAIT))) console.error('The Claude Browser Hands extension (0.7.0+) did not connect; using remote debugging.');
+  // Through the bridge only, like Claude in Chrome: no surprise "Allow remote debugging?" dialog. HANDS_DIRECT=1 opts into
+  // remote debugging for everything (e.g. to reload a bridge too old to connect).
+  if (process.env.HANDS_DIRECT) await getDirect().catch((e) => { console.error(e.message); process.exit(1); });
+  else {
+    const dir = bridgeDir(userData);
+    if (dir && existsSync(join(dir, 'manifest.json'))) writeFileSync(join(dir, 'pair.json'), JSON.stringify({ port, token: secret }), { mode: 0o600 });
+    if (!dir || !(await wait(EXT_WAIT))) {
+      console.error(`The Claude Browser Hands extension (0.7.0+) did not connect${dir ? ` (paired via ${dir})` : ''}. ${INSTALL} - or update/reload it there if it is older.`);
+      process.exit(1);
+    }
   }
-  if (!link.conn) await getDirect().catch((e) => {
-    console.error(`${e.message}\nOr load/update the Claude Browser Hands extension (${EXT_DIR}) - with it no remote debugging is needed.`);
-    process.exit(1);
-  });
   writeFileSync(file, JSON.stringify({ port, token, pid: process.pid, userData }), { mode: 0o600 });
   rmSync(daemonFile(userData, 'lock'), { force: true });
   const idle = Number(process.env.HANDS_IDLE || 0) * 60_000;
@@ -682,4 +703,4 @@ async function main(argv: string[]) {
   try { console.log(JSON.stringify(await cmds[cmd](c), null, 2)); } finally { c.close(); }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2)).catch((e) => { console.error(e.message); process.exit(1); });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2)).catch((e) => { console.error(e.message); process.exit(1); });
