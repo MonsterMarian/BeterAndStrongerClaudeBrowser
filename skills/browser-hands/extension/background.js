@@ -137,8 +137,16 @@ const browserMethods                                                  = {
     targetInfos: (await chrome.debugger.getTargets()).map((t) => ({ targetId: t.id, type: t.type === 'worker' ? 'service_worker' : t.type, url: t.url, title: t.title, attached: t.attached })),
   }),
   'Target.createTarget': async ({ url, newWindow, background, left, top, width, height }) => {
+    if (newWindow && offScreen({ left })) {
+      // A window created minimized is never painted (screenshots never come, seen in Chrome 157 on Windows): open it
+      // normally, unfocused, and minimize it as soon as it exists - visible for ~0.3 s.
+      const w = await chrome.windows.create({ url, focused: false, width, height }).catch(() => chrome.windows.create({ url, focused: false }));
+      const targetId = await targetOfTab(w .tabs [0].id );
+      await chrome.windows.update(w .id , { state: 'minimized' });
+      return { targetId };
+    }
     const tab = newWindow
-      ? (await chrome.windows.create(offScreen({ left }) ? { url, state: 'minimized' } : { url, focused: !background, left, top, width, height })) .tabs [0]
+      ? (await chrome.windows.create({ url, focused: !background, left, top, width, height })) .tabs [0]
       : await chrome.tabs.create({ url, active: !background });
     return { targetId: await targetOfTab(tab.id ) };
   },
@@ -217,6 +225,8 @@ async function link() {
   trying = true; lastTry = Date.now();
   let pair                                 ;
   try { pair = await (await fetch(chrome.runtime.getURL('pair.json'), { cache: 'no-store' })).json(); } catch { trying = false; return; } // not paired: cdp.ts not running
+  // Knock first: a refused WebSocket lands on chrome://extensions as an error, a refused no-cors fetch is just a rejection.
+  try { await fetch(`http://127.0.0.1:${pair.port}/`, { mode: 'no-cors', cache: 'no-store' }); } catch { trying = false; return; } // stale pair.json
   const ws = new WebSocket(`ws://127.0.0.1:${pair.port}/ext`), mine = hex(crypto.getRandomValues(new Uint8Array(16)));
   let keep                                            , ready = false;
   ws.onopen = () => ws.send(JSON.stringify({ nonce: mine }));

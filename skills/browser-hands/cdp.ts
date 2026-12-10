@@ -76,7 +76,7 @@ type Pending = { ok: (v: Json) => void; fail: (e: Error) => void; method: string
 // Allow dialog on every new connection, is opened only for calls the extension cannot do, and then kept.
 // one background process per Chrome profile (the e2e test runs its own profile next to the user's)
 const daemonFile = (userData: string, ext = 'json') => join(tmpdir(), `browser-hands-cdp-${createHash('sha1').update(userData).digest('hex').slice(0, 10)}.${ext}`);
-type Daemon = { port: number; token: string; pid: number; userData: string };
+type Daemon = { port: number; token: string; pid: number; userData: string; extPort?: number };
 
 export async function connect(userData: string = USER_DATA): Promise<Conn> {
   if (process.env.HANDS_DIRECT) return connectDirect(userData);
@@ -303,23 +303,33 @@ export async function serve(userData: string = USER_DATA) {
   if (process.env.HANDS_DIRECT) await getDirect().catch((e) => { console.error(e.message); process.exit(1); });
   else {
     const dir = bridgeDir(userData);
-    if (dir && existsSync(join(dir, 'manifest.json'))) writeFileSync(join(dir, 'pair.json'), JSON.stringify({ port, token: secret }), { mode: 0o600 });
+    if (dir && existsSync(join(dir, 'manifest.json'))) {
+      writeFileSync(join(dir, 'pair.json'), JSON.stringify({ port, token: secret }), { mode: 0o600 });
+      process.on('exit', () => unpair(dir, port)); // a stale pair.json makes the bridge knock on a dead port
+    }
     if (!dir || !(await wait(EXT_WAIT))) {
       console.error(`The Claude Browser Hands extension (0.7.0+) did not connect${dir ? ` (paired via ${dir})` : ''}. ${INSTALL} - or update/reload it there if it is older.`);
       process.exit(1);
     }
   }
-  writeFileSync(file, JSON.stringify({ port, token, pid: process.pid, userData }), { mode: 0o600 });
+  writeFileSync(file, JSON.stringify({ port, token, pid: process.pid, userData, extPort: port }), { mode: 0o600 });
   rmSync(daemonFile(userData, 'lock'), { force: true });
   const idle = Number(process.env.HANDS_IDLE || 0) * 60_000;
   if (idle) setInterval(() => { if (Date.now() - last > idle) { rmSync(file, { force: true }); process.exit(0); } }, 30_000);
+}
+
+// Remove pair.json if it still names this port (a newer background process may have rewritten it).
+function unpair(dir: string, port: number) {
+  try { if (JSON.parse(readFileSync(join(dir, 'pair.json'), 'utf8')).port === port) rmSync(join(dir, 'pair.json')); } catch { /* gone */ }
 }
 
 export function stopDaemon(userData: string = USER_DATA) {
   const file = daemonFile(userData);
   let d: Daemon;
   try { d = JSON.parse(readFileSync(file, 'utf8')); } catch { return { stopped: false, reason: 'not running' }; }
-  try { process.kill(d.pid); } catch { /* already gone */ }
+  try { process.kill(d.pid); } catch { /* already gone */ } // on Windows a hard kill: its exit handler does not run
+  const dir = bridgeDir(userData);
+  if (dir && d.extPort) unpair(dir, d.extPort);
   rmSync(file, { force: true });
   return { stopped: true, pid: d.pid };
 }
