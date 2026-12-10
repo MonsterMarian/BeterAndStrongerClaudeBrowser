@@ -1,6 +1,6 @@
 # AgentMEMORY
 
-Aktualizováno: 2026-12-09 15:44
+Aktualizováno: 2026-12-10 14:48
 
 ## Cíl repa
 Claude Code plugin `never-give-up`: když Claude nemá přístup/nástroj, má si ho naprogramovat a použít, ne to vzdát.
@@ -41,11 +41,14 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Vlastní nástroje Clauda patří do pluginu `tools/` (index v `tools/README.md`), hook je vypisuje v připomínce. Repo je veřejné → osobní/licencovaný kód (např. TradingView) jen do `tools/local/`.
 - Past: okno mimo obrazovku je pro Chrome „occluded“ → nekreslí, requestAnimationFrame nefiruje a React/streaming stránky (SambaNova) se zaseknou; screencast nepomůže. Řešení: `hidden` vloží (session drží sdílené spojení) náhradu rAF přes setTimeout, jen když je stránka skrytá, + focus emulaci.
 - Past: `fetch` v CLI na Windows/Node 24 padá při ukončení (UV_HANDLE_CLOSING assertion) → klient sdíleného spojení používá node:http bez keep-alive.
-- Past: restart sdíleného spojení (`cdp.ts stop`) = nový Allow v Chrome; nerestartovat zbytečně.
+- Past: restart sdíleného spojení (`cdp.ts stop`) = nový Allow v Chrome; nerestartovat zbytečně. Proto daemon od 2026-12-10 nekončí po nečinnosti (dřív 30 min → uživatel dostával Allow znovu), jen když se zavře Chrome; `HANDS_IDLE=<min>` vrací timeout.
+- Allow dialog Chrome nejde bezpečně obejít (jeho bezpečnostní prvek, auto-klik ne). Úplně bez dialogu jen: vestavěný prohlížeč Claude (`mcp__Claude_Browser__*`) – skilly/hook ho teď doporučují jako první; nebo (nezačato) CDP přes `chrome.debugger` v bridge rozšíření + WebSocket na localhost daemon (bez Allow, ale žlutá lišta „ladí tento prohlížeč“ a nejde do cizích rozšíření).
+- Napojit plugin přímo na interní CDP Claude desktop aplikace NE – obešlo by schvalování webů v panelu.
 - Mnoho webů ukáže nový klíč maskovaně → `tools/web.ts copy` chytí, co tlačítko Copy zapíše do schránky.
 - Instalace z GitHubu = kopie v cache, kterou update přepíše → nástroje by se ztratily; proto instalace z klonu. Hook to pozná podle chybějícího `.git`.
 
 ## Log
+- 2026-12-10 14:48 — „spojit plugin s Claude browserem nebo vyřešit dotaz Chrome na ladění“ → daemon cdp.ts bez idle timeoutu (Allow 1× za běh Chrome), skilly + hook: vestavěný prohlížeč jako první volba.
 - 2026-12-09 14:13 — „udělej z repa plugin, který Clauda nutí si chybějící nástroj naprogramovat; přepiš do TS/Rust“ → přepis do TS, plugin never-give-up (hooky + skill self-tooling), testy + živý test pluginu.
 - 2026-12-09 14:18 — „nainstaluj“ → marketplace z GitHubu + plugin nainstalován (user scope), ověřeno.
 - 2026-12-09 14:23 — „přidej MIT LICENSE, nástroj ať je součástí pluginu a Claude ho může měnit“ → LICENSE, tools/ v pluginu, instalace z lokálního klonu, hook/skill/README upraveny, v0.7.0.

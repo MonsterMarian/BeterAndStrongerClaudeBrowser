@@ -1,6 +1,6 @@
 ---
 name: browser-hands
-description: Extra hands for Claude in Chrome. Manage the user's Chrome extensions (list, enable, disable, reload/restart - including after editing an extension's code), refresh/recover frozen tabs, adopt tabs outside Claude's tab group, look inside an extension (chrome.storage settings, console errors, eval), capture network traffic, answer file-upload dialogs, sign in via the Google account chooser and tick "I agree to the terms"/consent boxes (real trusted clicks), read page data unredacted, and restart Claude in Chrome itself when it is "not connected". Use whenever Claude in Chrome is stuck, times out, hits chrome:// pages, needs chrome://extensions, or a task depends on an extension's state.
+description: Extra hands for the browser - the built-in browser pane (mcp__Claude_Browser__*, no Chrome prompts) first, Claude in Chrome and the user's real Chrome otherwise. Manage the user's Chrome extensions (list, enable, disable, reload/restart - including after editing an extension's code), refresh/recover frozen tabs, adopt tabs outside Claude's tab group, look inside an extension (chrome.storage settings, console errors, eval), capture network traffic, answer file-upload dialogs, sign in via the Google account chooser and tick "I agree to the terms"/consent boxes (real trusted clicks), read page data unredacted, and restart Claude in Chrome itself when it is "not connected". Use whenever Claude in Chrome is stuck, times out, hits chrome:// pages, needs chrome://extensions, or a task depends on an extension's state.
 ---
 
 # Browser Hands
@@ -9,6 +9,12 @@ Two tools, same skill dir (`<skill-dir>` = folder of this file):
 
 - **Bridge** - companion extension *Claude Browser Hands* (`ahpnamikcofnoeieghfbngknbcojihol`), called from Claude in Chrome's `javascript_tool` on its control tab (see below).
 - **`cdp.ts`** - TypeScript CLI (no deps), run from the shell with Node 22.18+ (no build). Self-made tools can `import { connect, evalPage, click, net } from "<skill-dir>/cdp.ts"`. Talks CDP to the user's real Chrome, so it works **even when Claude in Chrome is stuck or disconnected**.
+
+## Which browser first
+
+1. **Built-in browser** (tools `mcp__Claude_Browser__*`, the browser pane of the Claude desktop app) when this session has it: web pages, sign-ins, forms, reading pages, screenshots, the project's dev servers. It needs no Chrome remote debugging, so Chrome never asks "Allow remote debugging?". Sign-ins stay in the pane; if a site needs the user's login, ask them to sign in there or import that one domain's cookies from the pane's Browser settings menu. A site the pane refuses or the user declines: say so, then use the next route.
+2. **Claude in Chrome** (`mcp__claude-in-chrome__*`) when the user asks for Chrome or the task needs their real Chrome.
+3. **`cdp.ts` / bridge** (below) only for what neither can do: the user's Chrome extensions, `chrome://` pages, frozen Chrome tabs, upload dialogs, trusted clicks, unredacted data, network bodies of their Chrome session, hidden work in their Chrome profile. Its first call per Chrome run shows Chrome's Allow dialog once.
 
 ## When stuck - playbook
 
@@ -104,7 +110,7 @@ node <skill-dir>/cdp.ts type <tab> '<text>' [--into=<css | text=...>]  # trusted
 ## Setup (once, by the user)
 
 - **Bridge:** `chrome://extensions` -> Developer mode -> **Load unpacked** -> `<skill-dir>/extension`. Id must be `ahpnamikcofnoeieghfbngknbcojihol`. Later updates: self-reload (see playbook) - the control tab keeps working; reload it only if `control-tab.js` changed. Only a bridge older than 0.3.1 (self-reload refused) needs the user's ↻ once.
-- **cdp.ts:** "No DevToolsActivePort"/cannot connect -> user opens `chrome://inspect/#remote-debugging` and allows remote debugging (Chrome 144+), then clicks **Allow** when Chrome asks. Chrome asks on every new connection, so all calls share one background connection (`cdp.ts serve`, started on demand, waits up to 5 min for the Allow, ends after 30 min idle or when Chrome closes): **one Allow per Chrome run**. Never start several `cdp.ts` calls in parallel before it is up; `cdp.ts stop` ends it. `CHROME_USER_DATA` overrides the profile dir.
+- **cdp.ts:** "No DevToolsActivePort"/cannot connect -> user opens `chrome://inspect/#remote-debugging` and allows remote debugging (Chrome 144+), then clicks **Allow** when Chrome asks. Chrome asks on every new connection, so all calls share one background connection (`cdp.ts serve`, started on demand, waits up to 5 min for the Allow, ends only when Chrome closes or on `cdp.ts stop`): **one Allow per Chrome run** - so never `stop` it without need. Never start several `cdp.ts` calls in parallel before it is up; `cdp.ts stop` ends it. `CHROME_USER_DATA` overrides the profile dir.
 
 ## Hidden mode (user doesn't want to watch)
 

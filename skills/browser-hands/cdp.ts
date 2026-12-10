@@ -130,8 +130,8 @@ async function waitForDaemon(file: string, log: string, gone: () => boolean) {
   throw new Error(`background connection failed: ${why || "Chrome's Allow dialog was not answered in time"}`);
 }
 
-// The background process: one connection to Chrome, a token-protected HTTP relay on 127.0.0.1, exits when Chrome closes
-// or after HANDS_IDLE minutes (default 30) without calls.
+// The background process: one connection to Chrome, a token-protected HTTP relay on 127.0.0.1, exits when Chrome closes.
+// No idle exit by default: every restart is a new Allow dialog. HANDS_IDLE=<minutes> brings one back.
 export async function serve(userData: string = USER_DATA) {
   const file = daemonFile(userData);
   const c = await connectDirect(userData, () => { rmSync(file, { force: true }); process.exit(0); });
@@ -161,8 +161,8 @@ export async function serve(userData: string = USER_DATA) {
   const { port } = srv.address() as { port: number };
   writeFileSync(file, JSON.stringify({ port, token, pid: process.pid, userData }), { mode: 0o600 });
   rmSync(daemonFile(userData, 'lock'), { force: true });
-  const idle = Number(process.env.HANDS_IDLE || 30) * 60_000;
-  setInterval(() => { if (Date.now() - last > idle) { rmSync(file, { force: true }); process.exit(0); } }, 30_000);
+  const idle = Number(process.env.HANDS_IDLE || 0) * 60_000;
+  if (idle) setInterval(() => { if (Date.now() - last > idle) { rmSync(file, { force: true }); process.exit(0); } }, 30_000);
 }
 
 export function stopDaemon(userData: string = USER_DATA) {

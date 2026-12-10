@@ -22,7 +22,7 @@ Everything else ("not connected", no CLI, no API client, page blocked for the ex
 ## 2. Look before you build
 
 1. `<plugin-root>/tools/` (+ `tools/local/`) - tools built earlier; the table in `tools/README.md` says what each does. A tool that almost fits: change it rather than writing a second one.
-2. Browser problems: skill **browser-hands** (`cdp.ts` + bridge extension) covers stuck/disconnected Claude in Chrome, chrome://extensions, frozen tabs, uploads, trusted clicks, unredacted page data, network capture.
+2. Browser problems: the built-in browser (`mcp__Claude_Browser__*`, if the session has it) for web pages - no Chrome prompts; skill **browser-hands** (`cdp.ts` + bridge extension) covers stuck/disconnected Claude in Chrome, chrome://extensions, frozen tabs, uploads, trusted clicks, unredacted page data, network capture.
 3. What is installed: `where`/`which <cli>`, `npx --no-install`, the project's own scripts, MCP tools via ToolSearch.
 
 ## 3. Build the smallest thing that works
