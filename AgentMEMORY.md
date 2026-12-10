@@ -1,6 +1,6 @@
 # AgentMEMORY
 
-Aktualizováno: 2026-12-10 15:36
+Aktualizováno: 2026-12-10 15:24
 
 ## Cíl repa
 Claude Code plugin `never-give-up`: když Claude nemá přístup/nástroj, má si ho naprogramovat a použít, ne to vzdát.
@@ -49,7 +49,7 @@ a hooky, které Clauda při selhání „bez přístupu“ a před vzdáním upo
 - Instalace z GitHubu = kopie v cache, kterou update přepíše → nástroje by se ztratily; proto instalace z klonu. Hook to pozná podle chybějícího `.git`.
 
 ## Log
-- 2026-12-10 15:36 — „extension se nepodařilo načíst“ (načtena nakonec OK, chyba = WebSocket na mrtvý port ze starého pair.json) → úklid pair.json, klepnutí fetchem, skryté okno přes create+minimize; ověřeno naostro.
+- 2026-12-10 15:24 — „extension se nepodařilo načíst“ (načtena nakonec OK, chyba = WebSocket na mrtvý port ze starého pair.json) → úklid pair.json, klepnutí fetchem, skryté okno přes create+minimize; ověřeno naostro.
 - 2026-12-10 15:14 — „ať to na jiném PC funguje po přidání extension bez ptání, jako Claude browser“ → cdp.ts najde složku bridge z profilu Chrome, bez bridge žádný automatický remote debugging.
 - 2026-12-10 15:09 — „udělej variantu bez dotazu Chrome přes chrome.debugger v rozšíření“ → bridge 0.7.0 nese CDP pro cdp.ts (pair.json + WebSocket), e2e celý přes rozšíření OK; v Chrome uživatele zatím 0.6.0, živě neověřeno.
 - 2026-12-10 14:48 — „spojit plugin s Claude browserem nebo vyřešit dotaz Chrome na ladění“ → daemon cdp.ts bez idle timeoutu (Allow 1× za běh Chrome), skilly + hook: vestavěný prohlížeč jako první volba.
