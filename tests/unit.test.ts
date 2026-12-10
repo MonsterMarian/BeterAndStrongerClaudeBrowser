@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { FILES, build } from '../scripts/build.ts';
+import { wsFrame, wsReader } from '../skills/browser-hands/cdp.ts';
 
 const SRC = readFileSync(new URL('../skills/browser-hands/extension/background.js', import.meta.url), 'utf8');
 
@@ -23,7 +24,11 @@ function boot() {
       reload: () => calls.push(['runtime.reload']),
       onMessageExternal: { addListener: (fn) => { listener = fn; } },
       onMessage: { addListener: (fn) => { internal = fn; } },
+      onStartup: { addListener: () => {} },
+      getURL: (f) => `chrome-extension://test/${f}`, // fetch rejects it: not paired, link() stays idle
     },
+    debugger: { onEvent: { addListener: () => {} }, onDetach: { addListener: () => {} } },
+    alarms: { create: () => {}, onAlarm: { addListener: () => {} } },
     tabGroups: { get: async (id) => ({ id, windowId: 9 }) },
     management: {
       getAll: async () => exts.map((e) => ({ ...e })),
@@ -40,6 +45,8 @@ function boot() {
       move: async (id, p) => { calls.push(['move', id, p]); },
       remove: async (id) => { calls.push(['remove', id]); },
       update: async (id, p) => { calls.push(['update', id, p]); return { id, active: p.active }; },
+      onActivated: { addListener: () => {} },
+      onUpdated: { addListener: () => {} },
     },
   };
   let internal;
@@ -133,4 +140,18 @@ test('guards: self and Claude in Chrome', async () => {
 
 test('extension .js is built from the current src/extension/*.ts (run `npm run build`)', () => {
   for (const f of FILES) assert.equal(readFileSync(new URL(`../skills/browser-hands/extension/${f}.js`, import.meta.url), 'utf8'), build(f), f);
+});
+
+test('websocket frames: masked client frames of every length class, split across chunks, ping answered', () => {
+  const got: string[] = [], ctl: number[] = [];
+  const read = wsReader((t) => got.push(t), (op) => ctl.push(op));
+  const mask = Buffer.from([1, 2, 3, 4]);
+  const texts = ['hi', 'x'.repeat(200), 'y'.repeat(70000)];
+  const wire = Buffer.concat([...texts.map((t) => wsFrame(Buffer.from(t), 1, mask)), wsFrame(Buffer.alloc(0), 9, mask)]);
+  for (let i = 0; i < wire.length; i += 999) read(wire.subarray(i, i + 999));
+  assert.deepEqual(got, texts);
+  assert.deepEqual(ctl, [9]);
+  const out: string[] = [];
+  wsReader((t) => out.push(t), () => {})(wsFrame(Buffer.from('z'.repeat(300)))); // unmasked server frame
+  assert.equal(out[0].length, 300);
 });

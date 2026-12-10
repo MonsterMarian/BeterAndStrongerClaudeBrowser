@@ -3,9 +3,10 @@
 // Usage: node tests/e2e.ts [path-to-chrome]   (needs network access to example.com)
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, readFileSync, cpSync } from 'node:fs';
 import { connect, targets, getStorage, setStorage, logs, evaluate, hands, tabs, evalPage, net, recover, upload, click, uninstall, open, type, shot, hidden, show, hide, stopDaemon } from '../skills/browser-hands/cdp.ts';
 import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import type { Readable, Writable } from 'node:stream';
@@ -16,6 +17,10 @@ type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const CHROME = process.argv[2] || process.env.CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const BRIDGE_ID = 'ahpnamikcofnoeieghfbngknbcojihol';
 const profile = mkdtempSync(join(tmpdir(), 'hands-e2e-'));
+// The bridge is loaded from a copy: cdp.ts writes its pairing file there, not into the user's real bridge folder.
+const extCopy = mkdtempSync(join(tmpdir(), 'hands-e2e-ext-'));
+cpSync(resolve('skills/browser-hands/extension'), extCopy, { recursive: true });
+process.env.HANDS_EXT_DIR = extCopy;
 
 const chrome = spawn(CHROME, [
   '--headless=new', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
@@ -48,7 +53,7 @@ const bridge = (sessionId: string) => async (cmd: string, args: object = {}): Pr
 };
 
 try {
-  const { id } = await cdp('Extensions.loadUnpacked', { path: resolve('skills/browser-hands/extension') });
+  const { id } = await cdp('Extensions.loadUnpacked', { path: extCopy });
   assert.equal(id, BRIDGE_ID, 'manifest key must pin the extension id');
   const { id: dummy } = await cdp('Extensions.loadUnpacked', { path: resolve('tests/fixtures/dummy-ext') });
 
@@ -124,6 +129,7 @@ try {
   while (!existsSync(join(profile, 'DevToolsActivePort'))) await new Promise((r) => setTimeout(r, 100));
   // connect() goes through one background connection (serve): a second connect() reuses it instead of opening another
   const c = await connect(profile);
+  assert.equal((await c.send('Hands.status')).extension, true, 'connected through the bridge extension (chrome.debugger)');
   const c2 = await connect(profile);
   assert.equal((await tabs(c2)).length, (await tabs(c)).length);
   c2.close();
@@ -155,8 +161,11 @@ try {
     await assert.rejects(hands(c, 'nope'), /unknown cmd/);
     await cdp('ServiceWorker.enable', {}, sessionId);
     await cdp('ServiceWorker.stopAllWorkers', {}, sessionId);
-    for (let i = 0; (await targets(c, BRIDGE_ID)).length; i++) { assert.ok(i < 50, 'bridge worker stopped'); await new Promise((r) => setTimeout(r, 100)); }
+    // the worker carried the connection: the next call waits until it is back (woken by a tab event or its alarm)
+    const t0 = Date.now();
+    await cdp('Target.createTarget', { url: 'about:blank' });
     assert.equal((await hands(c, 'ping')).id, BRIDGE_ID);
+    console.log(`  bridge worker back after ${Date.now() - t0} ms`);
     console.log('cdp OK: hands (running + stopped worker)');
 
     // tabs / page / net
@@ -228,17 +237,24 @@ try {
     console.log('cdp OK: open, type, shot');
 
     // hidden window: parked off-screen, reused (navigated) on the next call, screenshot while hidden, show/hide
-    const h1 = await hidden(c, 'data:text/html,<title>hid1</title>hi', { fresh: true });
+    // http, not data: - navigating an existing tab to a data: URL is refused over chrome.debugger (net::ERR_ABORTED)
+    const hsrv = createServer((q, res) => res.end(`<!doctype html><title>${q.url!.slice(1)}</title>hi`));
+    await new Promise((r) => hsrv.listen(0, '127.0.0.1', () => r(undefined)));
+    const hurl = (t: string) => `http://127.0.0.1:${(hsrv.address() as AddressInfo).port}/${t}`;
+    const h1 = await hidden(c, hurl('hid1'), { fresh: true });
     assert.equal(h1.visible, false);
-    const h2 = await hidden(c, 'data:text/html,<title>hid2</title>hi');
+    const h2 = await hidden(c, hurl('hid2'));
     assert.equal(h2.targetId, h1.targetId);
     for (let i = 0; (await evalPage(c, h1.targetId, 'document.title')) !== 'hid2'; i++) { assert.ok(i < 50, 'navigated'); await new Promise((r) => setTimeout(r, 100)); }
-    const winLeft = async () => (await cdp('Browser.getWindowBounds', { windowId: h1.windowId })).bounds.left;
-    assert.ok((await winLeft()) < -10000);
+    // over the extension "hidden" = minimized (the windows API refuses off-screen bounds); over remote debugging = off-screen
+    const hiddenNow = async () => { const { bounds: b } = await cdp('Browser.getWindowBounds', { windowId: h1.windowId }); return b.windowState === 'minimized' || b.left < -10000; };
+    assert.ok(await hiddenNow());
     await shot(c, h1.targetId, png);
-    assert.ok((await winLeft()) < -10000, 'shot keeps it hidden');
-    await show(c, h1.targetId); assert.ok((await winLeft()) >= 0);
-    await hide(c, h1.targetId); assert.ok((await winLeft()) < -10000);
+    assert.equal(readFileSync(png).subarray(1, 4).toString(), 'PNG');
+    assert.ok(await hiddenNow(), 'shot keeps it hidden');
+    await show(c, h1.targetId); assert.ok(!(await hiddenNow()));
+    await hide(c, h1.targetId); assert.ok(await hiddenNow());
+    hsrv.close();
     console.log('cdp OK: hidden window, show, hide');
 
     // uninstall: no-worker extension (temp tab route) and one with a worker; guards
@@ -253,7 +269,10 @@ try {
     // chrome.runtime.reload(), Load-unpacked ones do - that part is verified live, not here.
     assert.equal((await H('reload', { id: BRIDGE_ID })).result.reloading, true);
     console.log('bridge OK: self-reload replies before reloading');
-  } finally { c.close(); stopDaemon(profile); }
+  } finally {
+    c.close(); stopDaemon(profile);
+    try { console.log('daemon log:\n' + readFileSync(join(tmpdir(), `browser-hands-cdp-${createHash('sha1').update(profile).digest('hex').slice(0, 10)}.log`), 'utf8')); } catch {}
+  }
   console.log('e2e OK');
 } finally {
   chrome.kill();

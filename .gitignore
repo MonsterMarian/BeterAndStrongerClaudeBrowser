@@ -1,3 +1,6 @@
 node_modules/
 # private self-made tools (personal data, licensed code, anything not for this public repo)
 tools/local/
+
+# pairing secret cdp.ts writes for the bridge extension
+skills/browser-hands/extension/pair.json

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Browser Hands CDP CLI: hands for the user's real Chrome that work even when Claude in Chrome is stuck or disconnected.
 // TypeScript, run directly by Node 22.18+ (type stripping). Self-made tools can import it: connect, evalPage, click, ...
-// Needs Chrome 144+ with remote debugging allowed at chrome://inspect/#remote-debugging (Chrome asks to Allow the connection).
+// Talks to Chrome through the bridge extension (chrome.debugger, no prompt); for what that cannot do (inside other
+// extensions) it falls back to remote debugging (chrome://inspect/#remote-debugging, Chrome 144+, asks to Allow once).
 // <ext> = extension id; <tab> = page targetId or a unique URL/title substring.
 //
 //   node cdp.ts hands <cmd> ['<json args>']        bridge commands without Claude in Chrome (list, reload, recover, ...)
@@ -22,10 +23,12 @@
 //   node cdp.ts hidden <url> [--new]                open/navigate the hidden tab: own off-screen window, user's profile + sign-ins
 //   node cdp.ts show <tab> | hide <tab>             move the window of a tab on / off screen (e.g. for the user to type a 2FA code)
 //   node cdp.ts type <tab> '<text>' [--into=<css | text=...>]   type text (trusted) into the focused element, or click --into first
+//   node cdp.ts status                              which route the background connection uses (extension / remote debugging)
 //   node cdp.ts serve | stop                        the background connection every call reuses (started on demand) / end it
 import { readFileSync, writeFileSync, existsSync, rmSync, openSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import type { Duplex } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { join, resolve as resolvePath } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
@@ -33,6 +36,9 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const BRIDGE = 'ahpnamikcofnoeieghfbngknbcojihol';
 const TIMEOUT = Number(process.env.HANDS_TIMEOUT || 30) * 1000;
+// The bridge extension reads pair.json from its own folder: point this at the folder Chrome loaded it from.
+const EXT_DIR = process.env.HANDS_EXT_DIR || fileURLToPath(new URL('./extension/', import.meta.url));
+const EXT_WAIT = Number(process.env.HANDS_EXT_WAIT || 40) * 1000; // its worker wakes at least every 30 s
 const USER_DATA = process.env.CHROME_USER_DATA || ({
   win32: join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'User Data'),
   darwin: join(homedir(), 'Library', 'Application Support', 'Google', 'Chrome'),
@@ -50,8 +56,9 @@ export type Conn = {
 export type Target = { targetId: string; type: string; url: string; title: string };
 type Pending = { ok: (v: Json) => void; fail: (e: Error) => void; method: string; timer: NodeJS.Timeout };
 
-// Chrome asks the user to Allow every new remote-debugging connection, so one background process (`serve`) keeps a single
-// connection and every call (CLI and self-made tools via connect()) goes through it: one Allow per Chrome run, not per call.
+// One background process (`serve`) holds the connection to Chrome and every call (CLI and self-made tools via connect())
+// goes through it. It reaches Chrome through the bridge extension (no prompt); remote debugging, which Chrome guards with an
+// Allow dialog on every new connection, is opened only for calls the extension cannot do, and then kept.
 // one background process per Chrome profile (the e2e test runs its own profile next to the user's)
 const daemonFile = (userData: string, ext = 'json') => join(tmpdir(), `browser-hands-cdp-${createHash('sha1').update(userData).digest('hex').slice(0, 10)}.${ext}`);
 type Daemon = { port: number; token: string; pid: number; userData: string };
@@ -103,7 +110,6 @@ async function daemonConn(userData: string): Promise<Conn | null> {
 }
 
 async function startDaemon(userData: string) {
-  if (!existsSync(join(userData, 'DevToolsActivePort'))) await connectDirect(userData); // throws the "enable remote debugging" hint
   const file = daemonFile(userData), log = daemonFile(userData, 'log'), lock = daemonFile(userData, 'lock');
   const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
   let pending = 0;
@@ -116,7 +122,7 @@ async function startDaemon(userData: string) {
   let exited = false;
   child.on('exit', () => { exited = true; });
   child.unref();
-  console.error('Starting the background Chrome connection - if Chrome asks to Allow remote debugging, the user clicks Allow once.');
+  console.error('Starting the background Chrome connection through the Claude Browser Hands extension (up to ~40 s)...');
   await waitForDaemon(file, log, () => exited);
 }
 
@@ -127,20 +133,133 @@ async function waitForDaemon(file: string, log: string, gone: () => boolean) {
   if (existsSync(file)) return;
   let why = '';
   try { why = readFileSync(log, 'utf8').trim(); } catch { /* no log */ }
-  throw new Error(`background connection failed: ${why || "Chrome's Allow dialog was not answered in time"}`);
+  throw new Error(`background connection failed: ${why || 'no answer from the extension, and Chrome\'s Allow dialog was not answered in time'}`);
 }
 
-// The background process: one connection to Chrome, a token-protected HTTP relay on 127.0.0.1, exits when Chrome closes.
-// No idle exit by default: every restart is a new Allow dialog. HANDS_IDLE=<minutes> brings one back.
+// WebSocket server side, just enough for the bridge: RFC 6455 handshake, masked client frames, text/ping/close.
+export function wsFrame(data: Buffer, op = 1, mask?: Buffer): Buffer {
+  const n = data.length, m = mask ? 0x80 : 0;
+  const head = n < 126 ? Buffer.from([0x80 | op, m | n]) : n < 65536 ? Buffer.from([0x80 | op, m | 126, n >> 8, n & 255]) : Buffer.alloc(10);
+  if (n >= 65536) { head[0] = 0x80 | op; head[1] = m | 127; head.writeBigUInt64BE(BigInt(n), 2); }
+  if (!mask) return Buffer.concat([head, data]);
+  const body = Buffer.from(data);
+  for (let i = 0; i < n; i++) body[i] ^= mask[i & 3];
+  return Buffer.concat([head, mask, body]);
+}
+export function wsReader(onText: (t: string) => void, onControl: (op: number, payload: Buffer) => void) {
+  let buf: Buffer = Buffer.alloc(0), parts: Buffer[] = [];
+  return (chunk: Buffer) => {
+    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    for (;;) {
+      if (buf.length < 2) return;
+      const fin = buf[0] & 0x80, op = buf[0] & 0x0f, masked = buf[1] & 0x80;
+      let len = buf[1] & 0x7f, off = 2;
+      if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
+      else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+      if (len > 512 * 1024 * 1024) throw new Error('websocket frame too large');
+      const start = off + (masked ? 4 : 0), end = start + len;
+      if (buf.length < end) return;
+      const payload = Buffer.from(buf.subarray(start, end));
+      if (masked) for (let i = 0; i < len; i++) payload[i] ^= buf[off + (i & 3)];
+      buf = buf.subarray(end);
+      if (op >= 8) onControl(op, payload);
+      else { parts.push(payload); if (fin) { onText(Buffer.concat(parts).toString('utf8')); parts = []; } }
+    }
+  };
+}
+
+const sign = (key: string, data: string) => createHmac('sha256', key).update(data).digest('hex');
+const sameHex = (a: unknown, b: string) => typeof a === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+// The bridge's side of the background process: accepts its WebSocket on /ext, checks it knows the pairing secret, then
+// exposes it as a Conn. Errors carry `fallback` when the extension cannot do the call (remote debugging can).
+function extensionLink(srv: ReturnType<typeof createServer>, secret: string, emit: (m: Msg) => void) {
+  const link = { conn: null as Conn | null, ever: false, wakers: new Set<() => void>() };
+  srv.on('upgrade', (req, socket: Duplex) => {
+    // a web page could open this socket too: only the bridge's origin (and then only with the secret) gets in
+    if (req.url !== '/ext' || req.headers.origin !== `chrome-extension://${BRIDGE}` || !req.headers['sec-websocket-key']) { socket.destroy(); return; }
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    const send = (o: object) => socket.write(wsFrame(Buffer.from(JSON.stringify(o))));
+    const mine = randomBytes(16).toString('hex'), pending = new Map<number, Pending>();
+    let state: 'hello' | 'proof' | 'ready' = 'hello', seq = 0, conn: Conn | null = null;
+    const read = wsReader((t) => {
+      const m = JSON.parse(t);
+      if (state === 'hello') { send({ nonce: mine, proof: sign(secret, 'daemon:' + m.nonce) }); state = 'proof'; return; }
+      if (state === 'proof') {
+        if (!sameHex(m.proof, sign(secret, 'ext:' + mine))) { socket.destroy(); return; }
+        state = 'ready';
+        conn = {
+          send: (method, params = {}, sessionId) => new Promise((ok, fail) => {
+            const id = ++seq;
+            const timer = setTimeout(() => { pending.delete(id); fail(new Error(`${method} timed out after ${TIMEOUT / 1000}s - renderer frozen? try: cdp.ts recover <tab>`)); }, TIMEOUT);
+            pending.set(id, { ok, fail, method, timer });
+            send({ id, method, params, sessionId });
+          }),
+          on: () => () => true, // events go to emit()
+          close: () => socket.destroy(),
+        };
+        link.conn?.close(); // newest wins (e.g. the bridge reloaded before its old socket timed out)
+        link.conn = conn; link.ever = true;
+        link.wakers.forEach((w) => w()); link.wakers.clear();
+        return;
+      }
+      const p = m.id != null && pending.get(m.id);
+      if (p) { pending.delete(m.id); clearTimeout(p.timer); m.error ? p.fail(Object.assign(new Error(`${p.method}: ${m.error.message}`), { fallback: !!m.fallback })) : p.ok(m.result); }
+      else if (m.method) emit(m);
+    }, (op, payload) => { if (op === 9) socket.write(wsFrame(payload, 10)); else if (op === 8) socket.end(); });
+    socket.on('data', (d: Buffer) => { try { read(d); } catch { socket.destroy(); } });
+    socket.on('error', () => {});
+    socket.on('close', () => {
+      pending.forEach((p) => { clearTimeout(p.timer); p.fail(new Error(`${p.method}: the extension disconnected`)); });
+      if (link.conn === conn) link.conn = null;
+    });
+  });
+  // after a disconnect (bridge reloaded, worker restarted) wait for it to come back rather than prompting for remote debugging
+  const wait = (ms: number) => new Promise<Conn | null>((ok) => {
+    if (link.conn) return ok(link.conn);
+    const w = () => { clearTimeout(t); ok(link.conn); };
+    const t = setTimeout(() => { link.wakers.delete(w); ok(link.conn); }, ms);
+    link.wakers.add(w);
+  });
+  return { link, wait };
+}
+
+// The background process: a token-protected HTTP relay on 127.0.0.1 for the CLI, the bridge extension's WebSocket as the
+// way into Chrome, and remote debugging only for calls the extension cannot do. Runs until `stop` (or HANDS_IDLE minutes
+// without calls): every new remote-debugging connection would be another Allow dialog.
 export async function serve(userData: string = USER_DATA) {
   const file = daemonFile(userData);
-  const c = await connectDirect(userData, () => { rmSync(file, { force: true }); process.exit(0); });
   const buf: { seq: number; m: Msg }[] = [], waiters = new Set<() => void>();
   let seq = 0, last = Date.now();
-  c.on((m) => {
-    buf.push({ seq: ++seq, m }); if (buf.length > 5000) buf.shift(); waiters.forEach((w) => w()); waiters.clear(); });
-  const token = randomBytes(24).toString('hex');
-  const srv = createServer(async (req, res) => {
+  const emit = (m: Msg) => { buf.push({ seq: ++seq, m }); if (buf.length > 5000) buf.shift(); waiters.forEach((w) => w()); waiters.clear(); };
+  const token = randomBytes(24).toString('hex'), secret = randomBytes(32).toString('hex');
+
+  let direct: Promise<Conn> | undefined;
+  const viaDirect = new Set<string>(); // sessions opened over remote debugging
+  const getDirect = () => direct ??= connectDirect(userData, () => { direct = undefined; viaDirect.clear(); })
+    .then((c) => { c.on(emit); return c; }, (e) => { direct = undefined; throw e; });
+
+  const srv = createServer();
+  const { link, wait } = extensionLink(srv, secret, emit);
+  const route = async (method: string, params: Json = {}, sessionId?: string): Promise<Json> => {
+    if (method === 'Hands.status') return { extension: !!link.conn, remoteDebugging: !!direct };
+    const owner = sessionId ?? (method === 'Target.detachFromTarget' ? params.sessionId : undefined);
+    if (!(owner && viaDirect.has(owner))) {
+      const x = link.conn ?? (link.ever ? await wait(EXT_WAIT) : null);
+      if (x) {
+        try { return await x.send(method, params, sessionId); } catch (e) {
+          if (!(e as { fallback?: boolean }).fallback) throw e;
+          console.error(`remote debugging for ${method}: ${(e as Error).message}`); // goes to the daemon log
+        }
+      }
+    }
+    const r = await (await getDirect()).send(method, params, sessionId);
+    if (method === 'Target.attachToTarget') viaDirect.add(r.sessionId);
+    return r;
+  };
+
+  srv.on('request', async (req, res) => {
     const reply = (o: object) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
     if (req.headers['x-token'] !== token) { res.writeHead(403).end(); return; }
     last = Date.now();
@@ -149,7 +268,7 @@ export async function serve(userData: string = USER_DATA) {
       let body = '';
       for await (const chunk of req) body += chunk;
       const { method, params, sessionId } = JSON.parse(body);
-      try { reply({ result: await c.send(method, params, sessionId) }); } catch (e) { reply({ error: (e as Error).message }); }
+      try { reply({ result: await route(method, params, sessionId) }); } catch (e) { reply({ error: (e as Error).message }); }
     } else if (url.pathname === '/events') {
       const after = Number(url.searchParams.get('after')), wait = Number(url.searchParams.get('wait') || 0);
       if (after >= 0 && seq <= after && wait) await new Promise<void>((ok) => { waiters.add(ok); setTimeout(ok, wait * 1000); });
@@ -159,6 +278,16 @@ export async function serve(userData: string = USER_DATA) {
   });
   await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
   const { port } = srv.address() as { port: number };
+
+  // Pair with the bridge: only for the profile whose Chrome loaded EXT_DIR (tests point HANDS_EXT_DIR at their own copy).
+  if (!process.env.HANDS_DIRECT && (process.env.HANDS_EXT_DIR || userData === USER_DATA) && existsSync(join(EXT_DIR, 'manifest.json'))) {
+    writeFileSync(join(EXT_DIR, 'pair.json'), JSON.stringify({ port, token: secret }), { mode: 0o600 });
+    if (!(await wait(EXT_WAIT))) console.error('The Claude Browser Hands extension (0.7.0+) did not connect; using remote debugging.');
+  }
+  if (!link.conn) await getDirect().catch((e) => {
+    console.error(`${e.message}\nOr load/update the Claude Browser Hands extension (${EXT_DIR}) - with it no remote debugging is needed.`);
+    process.exit(1);
+  });
   writeFileSync(file, JSON.stringify({ port, token, pid: process.pid, userData }), { mode: 0o600 });
   rmSync(daemonFile(userData, 'lock'), { force: true });
   const idle = Number(process.env.HANDS_IDLE || 0) * 60_000;
@@ -283,7 +412,8 @@ export const getStorage = (c: Conn, extId: string, a = 'local', keys: string[] =
 export const setStorage = (c: Conn, extId: string, a: string, obj: object) => evaluate(c, extId, `chrome.storage.${area(a)}.set(${JSON.stringify(obj)}).then(() => chrome.storage.${a}.get(null))`);
 
 // Bridge commands straight over CDP: in the worker if it runs, else via a bridge page that messages (and wakes) the worker.
-export function hands(c: Conn, cmd: string, args: object = {}) {
+export async function hands(c: Conn, cmd: string, args: object = {}) {
+  try { return await c.send('Hands.run', { cmd, args }); } catch (e) { if (!/wasn't found/.test((e as Error).message)) throw e; } // no extension route
   const m = JSON.stringify({ cmd, args });
   return evaluate(c, BRIDGE, `typeof commands === 'object'
     ? (() => { const m = ${m}; if (!commands[m.cmd]) throw new Error('unknown cmd ' + m.cmd + ', known: ' + Object.keys(commands)); return commands[m.cmd](m.args, {}); })()
@@ -452,7 +582,7 @@ export async function hidden(c: Conn, url: string, { fresh = false }: { fresh?: 
   try { id = JSON.parse(readFileSync(HIDDEN_STATE, 'utf8')).targetId; } catch { /* first use */ }
   if (!fresh && id && (await tabs(c)).some((t) => t.targetId === id)) {
     const { sessionId } = await attachTo(c, id);
-    try { await c.send('Page.navigate', { url }, sessionId); } finally { await c.send('Target.detachFromTarget', { sessionId }).catch(() => {}); }
+    try { const r = await c.send('Page.navigate', { url }, sessionId); if (r.errorText) throw new Error(`navigate ${url}: ${r.errorText}`); } finally { await c.send('Target.detachFromTarget', { sessionId }).catch(() => {}); }
   } else {
     ({ targetId: id } = await c.send('Target.createTarget', { url, newWindow: true, background: true, ...OFF }));
     writeFileSync(HIDDEN_STATE, JSON.stringify({ targetId: id }));
@@ -494,7 +624,13 @@ export async function shot(c: Conn, q: string, file: string) {
   const t = await pageTarget(c, q);
   const { sessionId } = await attachTo(c, t.targetId);
   try {
-    const { data } = await c.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+    // A minimized window (hidden mode over the extension) paints on demand: a capture may never answer, the next one does.
+    let data: string | undefined;
+    for (let i = 0; !data; i++) {
+      const p = c.send('Page.captureScreenshot', { format: 'png' }, sessionId).then((r) => r.data as string);
+      p.catch(() => {});
+      data = i < 3 ? await Promise.race([p, sleep(1500).then(() => undefined)]) : await p;
+    }
     writeFileSync(file, Buffer.from(data, 'base64'));
     return { file: resolvePath(file), url: t.url };
   } finally { await c.send('Target.detachFromTarget', { sessionId }).catch(() => {}); }
@@ -537,6 +673,7 @@ async function main(argv: string[]) {
     show: (c) => show(c, a1),
     hide: (c) => hide(c, a1),
     type: (c) => type(c, a1, rest.join(' '), { into: str(flags.into) }),
+    status: (c) => c.send('Hands.status'),
   };
   if (cmd === 'serve') return serve();
   if (cmd === 'stop') return console.log(JSON.stringify(stopDaemon()));

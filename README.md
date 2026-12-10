@@ -27,7 +27,7 @@ Edits in the clone take effect at the next session or after `/reload-plugins`. R
 Needs **Node 22.18+** (runs the `.ts` files directly, no build, no dependencies). For the browser part also:
 
 1. In `chrome://extensions`: Developer mode, Load unpacked, select `skills/browser-hands/extension` (in the plugin folder or your clone). The id is fixed: `ahpnamikcofnoeieghfbngknbcojihol`.
-2. For `cdp.ts`: enable remote debugging at `chrome://inspect/#remote-debugging` and click Allow when Chrome asks. Chrome asks on every new connection; `cdp.ts` keeps one connection in the background until Chrome closes, so that is once per Chrome run.
+2. That is all for `cdp.ts`: it drives Chrome through this extension (`chrome.debugger`), so Chrome never asks to Allow remote debugging. Only for reaching inside *other* extensions (`storage`, `set`, `logs`, `eval`, `uninstall`) enable remote debugging at `chrome://inspect/#remote-debugging` and click Allow once; `cdp.ts` keeps that connection.
 
 In the Claude desktop app Claude uses its built-in browser pane first (no Chrome prompts) and reaches for your Chrome only for what needs it (extensions, `chrome://`, your Chrome sessions).
 
@@ -74,7 +74,7 @@ The bridge updates itself: `reload` on its own id re-reads it from disk, no clic
 
 ## cdp.ts
 
-Node 22.18+, no dependencies. Requires remote debugging enabled once at `chrome://inspect/#remote-debugging` (Chrome 144+).
+Node 22.18+, no dependencies. Goes through the bridge extension (0.7.0+); remote debugging (`chrome://inspect/#remote-debugging`, Chrome 144+) only for calls inside other extensions, or when the bridge is missing.
 
 ```
 node skills/browser-hands/cdp.ts hands <cmd> ['<json args>']    # any bridge command, without Claude in Chrome
@@ -101,6 +101,7 @@ Every call times out after 30 s (`HANDS_TIMEOUT`).
 - The repo is public: self-made tools in `tools/` are committed and pushed, so anything personal or licensed belongs in `tools/local/` (gitignored). The skill tells Claude so.
 - Only the allowed pages above can send commands. Whoever controls the scripts on slashunderscore.com can drive the bridge; to avoid that, fork and put your own domain into `manifest.json` (`externally_connectable`, `content_scripts`, `web_accessible_resources`).
 - The bridge refuses to toggle itself, and toggles Claude in Chrome only with `force: true`.
+- `cdp.ts` and the bridge pair through `pair.json` in the bridge folder (random port + secret, written by `cdp.ts serve`, gitignored). The bridge only accepts a process that proves it knows the secret, and that process only accepts the bridge's origin plus the secret - a web page cannot use the socket. Any program running as you can read the secret, as it could read your Chrome profile anyway.
 - While remote debugging is on, any local program has full access to the browser. Turn it off when not needed.
 - `cdp.ts page` and `net` bypass Claude in Chrome's redaction of tokens and cookies.
 - The hooks only add text for Claude to read; they never run, allow or change a tool call. The `self-tooling` skill tells Claude to stop at your refusals, denied permissions and safety rules (credentials, payments, CAPTCHAs) and to ask before irreversible steps.

@@ -95,3 +95,151 @@ function handle(msg: { cmd?: string; args?: Args } | undefined, sender: chrome.r
 }
 chrome.runtime.onMessageExternal.addListener(handle);
 chrome.runtime.onMessage.addListener(handle); // own pages only (no content scripts): lets cdp.ts wake the worker
+
+// --- cdp.ts without remote debugging: no "Allow remote debugging?" dialog ---
+// cdp.ts's background process (`cdp.ts serve`) listens on 127.0.0.1 and writes pair.json (port + secret) into this
+// folder; we connect to it and run its CDP calls through chrome.debugger. Both sides prove they know the secret before
+// any call runs, so neither a web page nor a squatter on the port can drive the browser.
+// Browser-level methods are emulated with chrome.tabs/windows; what chrome.debugger may not do (other extensions,
+// chrome:// pages) is answered with `fallback`, and cdp.ts then uses remote debugging for that call.
+type Params = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+const hmac = async (key: string, data: string) => {
+  const enc = new TextEncoder(), k = await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', k, enc.encode(data)));
+};
+const fallback = (message: string) => Object.assign(new Error(message), { fallback: true });
+const aliases = new Map<string, string>(); // our sessionId -> targetId (one chrome.debugger attach per target, many sessions)
+let linked: WebSocket | null = null, trying = false, lastTry = 0;
+
+const findTarget = async (targetId: string) => {
+  const t = (await chrome.debugger.getTargets()).find((x) => x.id === targetId);
+  if (!t) throw new Error(`No target with given id ${targetId}`);
+  return t;
+};
+const tabOf = async (targetId: string) => { const t = await findTarget(targetId); if (t.tabId == null) throw fallback(`target ${targetId} is not a tab`); return t.tabId; };
+const targetOfTab = async (tabId: number) => {
+  for (let i = 0; i < 50; i++) {
+    const t = (await chrome.debugger.getTargets()).find((x) => x.tabId === tabId);
+    if (t) return t.id;
+    await new Promise((ok) => setTimeout(ok, 100));
+  }
+  throw new Error(`tab ${tabId} has no debugger target`);
+};
+// cdp.ts parks hidden windows far off-screen; the windows API refuses that (bounds must be 50% on screen), so they get
+// minimized instead: still renders (requestAnimationFrame runs), screenshots need a retry (cdp.ts shot does it).
+const offScreen = (b: Params) => typeof b.left === 'number' && b.left < -10000;
+const winBounds = (w: chrome.windows.Window) => ({ left: w.left, top: w.top, width: w.width, height: w.height, windowState: w.state });
+
+const browserMethods: Record<string, (p: Params) => Promise<unknown>> = {
+  'Target.getTargets': async () => ({
+    targetInfos: (await chrome.debugger.getTargets()).map((t) => ({ targetId: t.id, type: t.type === 'worker' ? 'service_worker' : t.type, url: t.url, title: t.title, attached: t.attached })),
+  }),
+  'Target.createTarget': async ({ url, newWindow, background, left, top, width, height }) => {
+    const tab = newWindow
+      ? (await chrome.windows.create(offScreen({ left }) ? { url, state: 'minimized' } : { url, focused: !background, left, top, width, height }))!.tabs![0]
+      : await chrome.tabs.create({ url, active: !background });
+    return { targetId: await targetOfTab(tab.id!) };
+  },
+  'Target.closeTarget': async ({ targetId }) => { await chrome.tabs.remove(await tabOf(targetId)); return { success: true }; },
+  'Target.activateTarget': async ({ targetId }) => {
+    const tab = await chrome.tabs.update(await tabOf(targetId), { active: true });
+    await chrome.windows.update(tab!.windowId, { focused: true });
+    return {};
+  },
+  'Target.attachToTarget': async ({ targetId }) => {
+    if (![...aliases.values()].includes(targetId)) {
+      try { await chrome.debugger.attach({ targetId }, '1.3'); } catch (e) {
+        const m = String((e as Error).message || e);
+        if (!/already attached/i.test(m)) throw fallback(m); // e.g. another extension's worker: remote debugging can
+      }
+    }
+    const sessionId = 'ext-' + hex(crypto.getRandomValues(new Uint8Array(8)));
+    aliases.set(sessionId, targetId);
+    return { sessionId };
+  },
+  'Target.detachFromTarget': async ({ sessionId }) => {
+    const t = aliases.get(sessionId);
+    aliases.delete(sessionId);
+    if (t && ![...aliases.values()].includes(t)) await chrome.debugger.detach({ targetId: t }).catch(() => {});
+    return {};
+  },
+  'Browser.getWindowForTarget': async ({ targetId }) => {
+    const w = await chrome.windows.get((await chrome.tabs.get(await tabOf(targetId))).windowId);
+    return { windowId: w.id, bounds: winBounds(w) };
+  },
+  'Browser.getWindowBounds': async ({ windowId }) => ({ bounds: winBounds(await chrome.windows.get(windowId)) }),
+  'Browser.setWindowBounds': async ({ windowId, bounds: b }) => {
+    const sized = typeof b.left === 'number' || typeof b.width === 'number';
+    if (offScreen(b)) await chrome.windows.update(windowId, { state: 'minimized' });
+    // cdp.ts restores ('normal') before it moves a window; a minimized one stays so until the bounds come: hiding a hidden window must not flash it
+    else if (!sized && b.windowState === 'normal' && (await chrome.windows.get(windowId)).state === 'minimized') { /* wait for the bounds */ }
+    else if (!sized) await chrome.windows.update(windowId, { state: b.windowState });
+    else {
+      try { await chrome.windows.update(windowId, { left: b.left, top: b.top, width: b.width, height: b.height, state: 'normal' }); }
+      catch { await chrome.windows.update(windowId, { state: 'normal' }); } // bounds too big for this screen: restore where it was
+    }
+    return {};
+  },
+  // bridge commands straight from cdp.ts `hands`
+  'Hands.run': async ({ cmd, args }) => {
+    if (!commands[cmd]) throw new Error(`unknown cmd "${cmd}", known: ${Object.keys(commands).join(', ')}`);
+    return commands[cmd](args || {});
+  },
+};
+
+async function runCdp(method: string, params: Params, sessionId?: string) {
+  if (sessionId) {
+    const targetId = aliases.get(sessionId);
+    if (!targetId) throw new Error(`No session with given id ${sessionId}`);
+    return chrome.debugger.sendCommand({ targetId }, method, params);
+  }
+  const fn = browserMethods[method];
+  if (!fn) throw fallback(`${method} is not available through the extension`);
+  return fn(params);
+}
+
+chrome.debugger.onEvent.addListener((src, method, params) => {
+  if (!linked || (src as { sessionId?: string }).sessionId) return;
+  for (const [sessionId, t] of aliases) if (t === src.targetId) linked.send(JSON.stringify({ method, params, sessionId }));
+});
+chrome.debugger.onDetach.addListener((src) => {
+  for (const [sessionId, t] of aliases) {
+    if (t !== src.targetId) continue;
+    aliases.delete(sessionId);
+    linked?.send(JSON.stringify({ method: 'Target.detachedFromTarget', params: { sessionId, targetId: t } }));
+  }
+});
+
+async function link() {
+  if (linked || trying || Date.now() - lastTry < 2000) return;
+  trying = true; lastTry = Date.now();
+  let pair: { port: number; token: string };
+  try { pair = await (await fetch(chrome.runtime.getURL('pair.json'), { cache: 'no-store' })).json(); } catch { trying = false; return; } // not paired: cdp.ts not running
+  const ws = new WebSocket(`ws://127.0.0.1:${pair.port}/ext`), mine = hex(crypto.getRandomValues(new Uint8Array(16)));
+  let keep: ReturnType<typeof setInterval> | undefined, ready = false;
+  ws.onopen = () => ws.send(JSON.stringify({ nonce: mine }));
+  ws.onclose = () => { trying = false; clearInterval(keep); if (linked === ws) linked = null; };
+  ws.onmessage = async (e) => {
+    const m = JSON.parse(String(e.data));
+    if (!ready) { // the daemon proves the secret first, then we do
+      if (m.proof !== await hmac(pair.token, 'daemon:' + mine)) { ws.close(); return; }
+      ready = true;
+      ws.send(JSON.stringify({ proof: await hmac(pair.token, 'ext:' + m.nonce) }));
+      linked = ws; trying = false;
+      keep = setInterval(() => ws.send('{"ping":1}'), 20_000); // WebSocket traffic keeps this service worker alive
+      return;
+    }
+    if (m.id == null) return;
+    try { ws.send(JSON.stringify({ id: m.id, result: (await runCdp(m.method, m.params || {}, m.sessionId)) ?? {} })); } catch (err) {
+      ws.send(JSON.stringify({ id: m.id, error: { message: String((err as Error)?.message || err) }, fallback: !!(err as { fallback?: boolean })?.fallback }));
+    }
+  };
+}
+// The worker sleeps when idle; these wake it so it finds a freshly started cdp.ts within seconds (alarm: at most 30 s).
+chrome.alarms.create('hands-link', { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener(link);
+chrome.runtime.onStartup.addListener(link);
+chrome.tabs.onActivated.addListener(link);
+chrome.tabs.onUpdated.addListener(link);
+link();
